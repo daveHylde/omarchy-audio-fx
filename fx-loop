@@ -138,10 +138,16 @@ restore() {
   rm -f "$dir/unlinked" "$dir/made" "$dir/entry"
 }
 
-# Worker: change one link and note it in the ledger only if it really changed.
+# Worker link changes are write-ahead: the ledger entry is on disk before the
+# link changes, so cleanup can always undo it. (If the change then doesn't
+# happen, undoing it is a harmless no-op.)
 note() { grep -qxF "$2 $3" "$dir/$1" 2>/dev/null || echo "$2 $3" >> "$dir/$1"; }
-unlink_noted() { pw-link -d "$1" "$2" 2>/dev/null && note unlinked "$1" "$2"; return 0; }
-link_noted() { pw-link "$1" "$2" 2>/dev/null && note made "$1" "$2"; return 0; }
+# Is $1 -> $2 linked, per the snapshot in $graph?
+linked() { awk -v s="$1" -v d="  |-> $2" '$0 == s { f = 1; next } /^[^ ]/ { f = 0 } f && $0 == d { r = 1 } END { exit !r }' <<<"$graph"; }
+# Only links that exist are noted as removed; only links that don't exist yet
+# are noted as made (so a link that was already there is never torn down).
+unlink_noted() { linked "$1" "$2" || return 0; note unlinked "$1" "$2"; pw-link -d "$1" "$2" 2>/dev/null || true; }
+link_noted() { linked "$1" "$2" && return 0; note made "$1" "$2"; pw-link "$1" "$2" 2>/dev/null || true; }
 
 rec() {
   local secs=${1:-15}
@@ -177,10 +183,11 @@ play() {
 # whenever its graph changes.
 session() {
   local owner=$1 owner_t=$2 m e sp
-  # However the loop ends (stop, owner gone, signal), put the mic back. Bash runs
-  # the TERM trap only after the current command, so no link change is cut short.
+  # However the loop ends (stop, owner gone, signal), put the mic back. A stop
+  # signal only sets a flag; the loop exits at the top, between link changes.
+  local quit=0 graph
   trap 'session_end' EXIT
-  trap 'exit 0' TERM INT HUP
+  trap 'quit=1' TERM INT HUP
   m=$(mic)
   sp=$(speakers)
   # A reader keeps the EasyEffects input chain running; the chain's output is
@@ -191,6 +198,8 @@ session() {
   while :; do
     # The process that started the loop is gone (shell restarted, terminal closed).
     [[ -n $owner_t && $(starttime "$owner") == "$owner_t" ]] || exit 0
+    (( quit )) && exit 0
+    graph=$(pw-link -l)
     e=$(entry)
     # Mic already unplugged: stick with the last entry while it still exists.
     [[ -z $e && -f $dir/entry ]] && pw-link -i | grep -q "^$(cat "$dir/entry"):" && e=$(cat "$dir/entry")
@@ -202,7 +211,9 @@ session() {
         link_noted "easyeffects_source:capture_$ch" "$sp:playback_$ch"
       done
     fi
-    sleep 0.5
+    (( quit )) && exit 0
+    # Sleep in the background so a stop signal is handled right away.
+    sleep 0.5 & wait $! 2>/dev/null || true
   done
 }
 
