@@ -5,6 +5,7 @@
 #
 #   fx-loop rec [secs]   record the raw mic (default max 15 s; `fx-loop stop` ends early)
 #   fx-loop play         loop the take through the mic chain to the speakers
+#                        (stops by itself when the process that started it exits)
 #   fx-loop stop         stop recording/looping, give the chain back to the mic
 #   fx-loop status       idle | rec | play, then the take length in seconds
 #
@@ -40,7 +41,6 @@ speakers() {
   echo "$d"
 }
 
-# Roles run in their own session (pid = process group); alive while any member is.
 # The mic's output port feeding chain channel $2 (FL/FR): same channel if the
 # mic has it, else its first port (mono mics expose capture_MONO).
 mic_port() {
@@ -51,19 +51,42 @@ mic_port() {
   echo "$p"
 }
 
-# The pid file holds a process group id; ignore anything that is not a number.
-pgid() { local p; p=$(cat "$dir/$1.pid" 2>/dev/null) && [[ $p =~ ^[0-9]+$ ]] && echo "$p"; }
+# A process's start time (clock ticks since boot). With the pid it identifies the
+# process for good: a pid that gets reused gets a different start time.
+starttime() {
+  local s
+  s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  s=${s##*) }
+  set -- $s
+  echo "${20}"
+}
 
-alive() { local p; p=$(pgid "$1") && kill -0 -- "-$p" 2>/dev/null; }
+# Each role (rec, play) runs as the leader of its own session, so its pid is
+# also its process group id. The pid file holds "<pid> <starttime>".
+write_pid() { echo "$2 $(starttime "$2")" > "$dir/$1.pid"; }
+
+# The role's process group id, only while its leader is still that same process.
+role_pgid() {
+  local p t
+  read -r p t 2>/dev/null < "$dir/$1.pid" || return 1
+  [[ $p =~ ^[0-9]+$ && $t =~ ^[0-9]+$ ]] || return 1
+  [[ $(starttime "$p") == "$t" ]] || return 1
+  echo "$p"
+}
+
+alive() { role_pgid "$1" >/dev/null; }
 
 kill_role() {
-  if [[ -f $dir/$1.pid ]]; then
-    # Each role runs in its own session; kill the whole group.
-    local p
-    p=$(pgid "$1") && kill -- "-$p" 2>/dev/null || true
-    rm -f "$dir/$1.pid"
-  fi
+  local p
+  # Signal the group only after checking its leader is ours; a stale pid file
+  # (the role ended, the pid may be reused) is just removed.
+  if p=$(role_pgid "$1"); then kill -- "-$p" 2>/dev/null || true; fi
+  rm -f "$dir/$1.pid"
 }
+
+# rec/play/stop change state one at a time. Children close fd 9 so they don't
+# keep holding the lock.
+lock() { exec 9>"$dir/lock"; flock -w 10 9 || { echo "fx-loop: busy" >&2; exit 1; }; }
 
 # The first EasyEffects input plugin node (what the mic feeds), e.g. ee_sie_filter.
 entry() {
@@ -90,7 +113,15 @@ stop() {
   kill_role rec
   if [[ -f $dir/play.pid || -f $dir/entry ]]; then
     kill_role play
-    local e m sp
+    restore
+  fi
+}
+
+# Give the chain back to the mic and unlink the chain's output from the speakers.
+restore() {
+  local e m sp
+  [[ -f $dir/entry || -f $dir/speakers ]] || return 0
+  {
     e=$(cat "$dir/entry" 2>/dev/null || true)
     m=$(mic)
     if [[ -n $e ]]; then
@@ -101,22 +132,27 @@ stop() {
       for ch in FL FR; do pw-link -d "easyeffects_source:capture_$ch" "$sp:playback_$ch" 2>/dev/null || true; done
     fi
     rm -f "$dir/entry" "$dir/speakers"
-  fi
+  }
 }
 
 rec() {
   local secs=${1:-15}
   stop
   rm -f "$take"
-  setsid bash -c 'echo $$ > "$1/rec.pid"; exec timeout "$2" pw-record "${@:5}" --target "$3" "$4"' \
-    _ "$dir" "$secs" "$(mic)" "$take" "${fmt[@]}" </dev/null >/dev/null 2>&1 &
+  # Bounded by timeout, so a recording never outlives its max length.
+  setsid bash -c 'exec timeout "$2" pw-record "${@:5}" --target "$3" "$4"' \
+    _ "$dir" "$secs" "$(mic)" "$take" "${fmt[@]}" </dev/null >/dev/null 2>&1 9>&- &
+  write_pid rec $!
   sleep 0.2
 }
 
 play() {
   [[ -s $take ]] || { echo "fx-loop: nothing recorded yet" >&2; exit 1; }
   stop
-  setsid "$0" _session </dev/null >"$dir/log" 2>&1 &
+  # The loop belongs to whoever started it (the shell, or your terminal).
+  local owner=${FX_LOOP_OWNER:-$PPID}
+  setsid "$0" _session "$owner" "$(starttime "$owner")" </dev/null >"$dir/log" 2>&1 9>&- &
+  write_pid play $!
   # Wait until the take is actually feeding the chain.
   local i
   for i in $(seq 50); do
@@ -132,8 +168,10 @@ play() {
 # the take (not the mic) plugged into the chain, since EasyEffects rebuilds it
 # whenever its graph changes.
 session() {
-  echo $$ > "$dir/play.pid"
-  local m e sp
+  local owner=$1 owner_t=$2 m e sp
+  # However the loop ends (stop, owner gone, killed), put the mic back.
+  trap 'session_end' EXIT
+  trap 'exit 0' TERM INT HUP
   m=$(mic)
   sp=$(speakers)
   echo "$sp" > "$dir/speakers"
@@ -143,6 +181,8 @@ session() {
   while :; do cat "$take"; done | pw-play "${fmt[@]}" \
     -P "{ node.name = fx-loop-player node.autoconnect = false }" - &
   while :; do
+    # The process that started the loop is gone (shell restarted, terminal closed).
+    [[ -n $owner_t && $(starttime "$owner") == "$owner_t" ]] || exit 0
     e=$(entry)
     # Mic already unplugged: stick with the last entry while it still exists.
     [[ -z $e && -f $dir/entry ]] && pw-link -i | grep -q "^$(cat "$dir/entry"):" && e=$(cat "$dir/entry")
@@ -158,11 +198,25 @@ session() {
   done
 }
 
+session_end() {
+  trap - EXIT TERM INT HUP
+  exec 9>"$dir/lock"
+  flock -w 5 9 || true
+  # Only clean up if this session is still the registered loop.
+  local p
+  if p=$(role_pgid play) && [[ $p == "$$" ]]; then
+    rm -f "$dir/play.pid"
+    restore
+  fi
+  exec 9>&-
+  kill -- "-$$" 2>/dev/null || true
+}
+
 case "${1:-status}" in
-  rec) rec "${2:-15}" ;;
-  play) play ;;
-  stop) stop ;;
+  rec) lock; rec "${2:-15}" ;;
+  play) lock; play ;;
+  stop) lock; stop ;;
   status) status ;;
-  _session) session ;;
+  _session) session "${2:-}" "${3:-}" ;;
   *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

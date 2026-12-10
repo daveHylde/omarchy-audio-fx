@@ -789,6 +789,10 @@ Panel {
     onTriggered: if (!loopStatus.running) loopStatus.running = true
   }
 
+  // Plugin unloaded or reloaded: stop the loop so the mic goes back into the chain.
+  // (If the shell itself exits, fx-loop notices its owner is gone and cleans up.)
+  Component.onDestruction: if (loopState !== "idle") Quickshell.execDetached([fxLoop, "stop"])
+
   onOpenedChanged: {
     if (opened) { defaults = {}; error = ""; adding = false; confirmRemove = ""; choosingPreset = ""; choosingDevice = ""; presetListProc.running = true; volumeSinkProc.running = true; micSourceProc.running = true; sock.running = true }
     else { flushPending(); sock.running = false; if (loopState !== "idle") loop("stop") }
