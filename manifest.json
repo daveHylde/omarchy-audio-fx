@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "id": "davehylde.audio-fx",
-  "name": "Audio FX",
+  "name": "Signal Chain",
   "version": "0.1.0",
   "author": "David Hyldgaard",
   "license": "MIT",
-  "description": "EasyEffects mic and speaker chains as a pedalboard: pick a block, turn its knobs, bypass it or everything, and loop a recorded take while you tweak.",
+  "description": "EasyEffects input and output signal chains in the bar: see every block, turn its knobs, reorder, add or remove blocks, bypass a block or a chain, switch devices and presets, and loop a recorded take while you tweak.",
   "kinds": [
     "bar-widget"
   ],
@@ -13,7 +13,7 @@
     "barWidget": "Panel.qml"
   },
   "barWidget": {
-    "displayName": "Audio FX",
+    "displayName": "Signal Chain",
     "description": "EasyEffects mic + speaker signal chains with live knobs, global bypass and a looper.",
     "category": "Audio",
     "allowMultiple": false,

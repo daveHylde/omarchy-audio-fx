@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Audio FX presets into a dir.
+"""Generate the Signal Chain presets into a dir.
 
 Presets are named for how they sound, not where they are used.
 Mic: Natural, Clear, Studio, Compressed, Warm, Bright, Room, Hall, Quiet.

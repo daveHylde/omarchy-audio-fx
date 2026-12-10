@@ -30,7 +30,7 @@ def main():
     target = sys.argv[2] if len(sys.argv) > 2 else "easyeffects_source" if pipe == "input" else output_target()
     cap = subprocess.Popen(["parec", "-d", target, "--raw", "--format=s16le", "--rate=%d" % RATE,
                             "--channels=1", "--latency-msec=20",
-                            "--client-name=Audio FX spectrum", "--stream-name=spectrum"],
+                            "--client-name=Signal Chain spectrum", "--stream-name=spectrum"],
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     # Take the capture down with us when the panel stops this script.
     signal.signal(signal.SIGTERM, lambda *_: (cap.kill(), sys.exit(0)))

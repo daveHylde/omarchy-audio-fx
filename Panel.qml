@@ -6,7 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Audio FX: the EasyEffects input (mic) and output (speakers) chains as a pedalboard.
+// Signal Chain: the EasyEffects input (mic) and output (speakers) chains, block by block.
 // https://github.com/daveHylde/omarchy-audio-fx
 // The chain comes from the loaded input preset's plugins_order; values are read
 // and set live over EasyEffects' local socket ($XDG_RUNTIME_DIR/EasyEffectsServer),
@@ -800,7 +800,7 @@ Panel {
     bar: root.bar
     text: ""
     readonly property var off: [root.chainBypassed("input") ? "input" : "", root.chainBypassed("output") ? "output" : ""].filter(function(x) { return x })
-    tooltipText: root.globalBypass ? "Audio FX (all bypassed)" : off.length ? "Audio FX (" + off.join(" + ") + " bypassed)" : "Audio FX"
+    tooltipText: root.globalBypass ? "Signal Chain (all bypassed)" : off.length ? "Signal Chain (" + off.join(" + ") + " bypassed)" : "Signal Chain"
     opacity: root.globalBypass || off.length === 2 ? 0.5 : 1
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.bar.run("easyeffects")
@@ -1365,7 +1365,7 @@ Panel {
           Txt {
             id: title
             anchors.left: parent.left
-            text: "Audio FX"
+            text: "Signal Chain"
             font.bold: true
           }
           // Only shown if EasyEffects' own global bypass (mic and speakers) is on.
@@ -1560,7 +1560,7 @@ Panel {
             elide: Text.ElideNone
             text: root.switchingDevice ? "Switching device: restarting EasyEffects…"
                 : root.busy ? "Updating chain…"
-                : "Drag or scroll a knob (Shift: fine), double-click resets. Dot or right-click bypasses. Drag a pedal to move it, + adds one."
+                : "Drag or scroll a knob (Shift: fine), double-click resets. Dot or right-click bypasses. Drag a block to move it, + adds one."
             color: root.dim
             font.pixelSize: Style.font.caption
           }

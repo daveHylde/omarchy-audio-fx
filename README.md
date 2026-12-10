@@ -1,12 +1,13 @@
-# Audio FX for Omarchy
+# Signal Chain for Omarchy
 
 A bar widget for the [Omarchy](https://omarchy.org) shell that turns your
-[EasyEffects](https://github.com/wwmm/easyeffects) chains into a pedalboard.
-It shows the mic chain and the speaker chain side by side. Pick a pedal, turn
-its knobs, bypass one effect or all of them. Record a take from the mic and
+[EasyEffects](https://github.com/wwmm/easyeffects) chains into signal chains you
+can see and control from the bar: input (your mic) and output (your speakers),
+block by block. Pick a block, turn its knobs, reorder, add or remove blocks,
+bypass one effect or a whole chain, and switch devices and presets. Record a take from the mic and
 loop it through the chain while you tweak by ear.
 
-![Audio FX popover](preview.png)
+![Signal Chain popover](preview.png)
 
 ## Features
 
@@ -22,9 +23,9 @@ loop it through the chain while you tweak by ear.
   processing (shaded), with the curve of its active EQ bands and low cut on
   top (accent line, ±18 dB, dashed 0 dB). Turn an EQ knob and the curve moves;
   loop a take and you see what the chain does to it.
-- **Pedals:** click to select. Click the dot or right-click to bypass; the
-  pedal dims.
-- **Rearrange the chain:** drag a pedal left or right; a bar marks where it
+- **Blocks:** click to select. Click the dot or right-click to bypass; the
+  block dims.
+- **Rearrange the chain:** drag a block left or right; a bar marks where it
   will land. **+** at the end of the chain adds a block (gate, de-esser,
   reverb, a second EQ, …). The trash icon next to the block's switch deletes
   it (click twice).
@@ -49,7 +50,7 @@ loop it through the chain while you tweak by ear.
   volume, the one the volume keys and Omarchy's audio panel control (the
   real device behind EasyEffects).
 - Drag or scroll either knob; double-click mutes and unmutes.
-- **Keyboard:** ←/→ walks the pedals, Enter bypasses, Esc closes.
+- **Keyboard:** ←/→ walks the blocks, Enter bypasses, Esc closes.
 - Right-click the bar icon to open EasyEffects.
 
 Knobs are wired for these EasyEffects blocks:
@@ -62,7 +63,7 @@ Knobs are wired for these EasyEffects blocks:
 | Compressor | Threshold, Ratio, Attack, Release, Knee, Makeup |
 | Limiter | Ceiling, Attack, Release, Lookahead |
 
-Other blocks show up as pedals you can bypass. Use EasyEffects for their
+Other blocks show up in the chain; you can bypass and move them. Use EasyEffects for their
 settings. PRs adding more are welcome; see `blockTypes` in `Panel.qml`.
 
 ## Requirements

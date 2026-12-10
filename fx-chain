@@ -12,7 +12,7 @@
 # EasyEffects has no socket command to reorder, add or remove blocks, so the
 # preset file is rewritten and loaded again.
 #
-# Part of the Audio FX omarchy plugin: https://github.com/daveHylde/omarchy-audio-fx
+# Part of the Signal Chain omarchy plugin: https://github.com/daveHylde/omarchy-audio-fx
 set -eu
 
 command -v jq >/dev/null || { echo "fx-chain: jq not found" >&2; exit 1; }
