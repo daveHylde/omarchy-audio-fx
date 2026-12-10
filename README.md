@@ -27,6 +27,10 @@ loop it through the chain while you tweak by ear.
 - **Looper:** **● Rec** records up to 15 s of the raw mic. Stop early and it
   starts looping right away. **▶ Loop** plays the take through the mic chain
   to your speakers, so every knob change is heard on the same take.
+- **Master volume:** the knob at the bottom right sets the system output
+  volume, the same one the volume keys and Omarchy's audio panel control
+  (the real device behind EasyEffects). Drag or scroll it; double-click mutes
+  and unmutes.
 - **Keyboard:** ←/→ walks the pedals, Enter bypasses, Esc closes.
 - Right-click the bar icon to open EasyEffects.
 

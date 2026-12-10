@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Pipewire
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -203,6 +204,47 @@ Panel {
   function setGlobalBypass(on) {
     globalBypass = on
     send("global_bypass:" + (on ? 1 : 0))
+  }
+
+  // ---- Master volume: the output Omarchy's volume keys control -------------
+  // With EasyEffects the default sink is its virtual sink; omarchy-audio-output-sink
+  // resolves the real device behind it, so this slider, the volume keys and the
+  // Omarchy audio panel all move the same volume.
+  property string volumeSinkName: ""
+  readonly property var volumeSink: {
+    var fallback = Pipewire.defaultAudioSink
+    if (!volumeSinkName) return fallback
+    var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i]
+      if (n && n.isSink && !n.isStream && n.audio && String(n.name) === volumeSinkName) return n
+    }
+    return fallback
+  }
+  readonly property real volume: volumeSink && volumeSink.audio ? volumeSink.audio.volume : 0
+  readonly property bool volumeMuted: volumeSink && volumeSink.audio ? volumeSink.audio.muted : false
+
+  function setVolume(v) {
+    if (volumeSink && volumeSink.audio) volumeSink.audio.volume = Math.max(0, Math.min(1, v))
+  }
+  function toggleMute() {
+    if (volumeSink && volumeSink.audio) volumeSink.audio.muted = !volumeSink.audio.muted
+  }
+
+  PwObjectTracker { objects: root.volumeSink ? [root.volumeSink] : [] }
+
+  Connections {
+    target: Pipewire
+    function onDefaultAudioSinkChanged() { volumeSinkProc.running = true }
+  }
+
+  Process {
+    id: volumeSinkProc
+    command: ["omarchy-audio-output-sink"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.volumeSinkName = text.trim()
+    }
   }
 
   // ---- Presets: list per pipeline, switch with load_preset --------------------
@@ -544,7 +586,7 @@ Panel {
   }
 
   onOpenedChanged: {
-    if (opened) { defaults = {}; error = ""; adding = false; confirmRemove = ""; choosingPreset = ""; presetListProc.running = true; sock.running = true }
+    if (opened) { defaults = {}; error = ""; adding = false; confirmRemove = ""; choosingPreset = ""; presetListProc.running = true; volumeSinkProc.running = true; sock.running = true }
     else { flushPending(); sock.running = false; if (loopState !== "idle") loop("stop") }
   }
 
@@ -835,7 +877,14 @@ Panel {
     id: knob
     required property var modelData
     readonly property var p: modelData
-    readonly property real value: root.values[p.key] !== undefined ? root.values[p.key] : p.min
+    // external: the value lives outside EasyEffects (e.g. system volume).
+    // The knob shows externalValue and emits setTo / reset instead of root.set.
+    property bool external: false
+    property real externalValue: 0
+    property string readoutText: ""
+    signal setTo(real v)
+    signal reset()
+    readonly property real value: external ? externalValue : (root.values[p.key] !== undefined ? root.values[p.key] : p.min)
 
     width: Style.space(72)
     height: dial.height + label.height + readout.height + Style.space(4)
@@ -849,7 +898,8 @@ Panel {
       var v = p.log ? p.min * Math.pow(p.max / p.min, t) : p.min + t * (p.max - p.min)
       return Math.max(p.min, Math.min(p.max, Math.round(v / p.step) * p.step))
     }
-    function moveTo(t) { root.set(p.key, denorm(t)) }
+    function apply(v) { if (external) setTo(v); else root.set(p.key, v) }
+    function moveTo(t) { apply(denorm(t)) }
 
     onValueChanged: dial.requestPaint()
 
@@ -883,14 +933,17 @@ Panel {
           var span = (m.modifiers & Qt.ShiftModifier) ? 600 : 150
           knob.moveTo(startT + (startY - m.y) / span)
         }
-        onDoubleClicked: if (root.defaults[knob.p.key] !== undefined) root.set(knob.p.key, root.defaults[knob.p.key])
+        onDoubleClicked: {
+          if (knob.external) knob.reset()
+          else if (root.defaults[knob.p.key] !== undefined) root.set(knob.p.key, root.defaults[knob.p.key])
+        }
         onWheel: function(w) {
           var stepT = (w.modifiers & Qt.ShiftModifier) ? 0.002 : 0.01
           var t = knob.norm(knob.value) + (w.angleDelta.y > 0 ? stepT : -stepT)
           var next = knob.denorm(t)
           // Make sure a notch always moves at least one step.
           if (next === knob.value) next = Math.max(knob.p.min, Math.min(knob.p.max, knob.value + (w.angleDelta.y > 0 ? knob.p.step : -knob.p.step)))
-          root.set(knob.p.key, next)
+          knob.apply(next)
         }
       }
     }
@@ -899,7 +952,7 @@ Panel {
       id: readout
       anchors.top: dial.bottom
       anchors.horizontalCenter: parent.horizontalCenter
-      text: root.fmt(knob.value, knob.p)
+      text: knob.readoutText || root.fmt(knob.value, knob.p)
       font.pixelSize: Style.font.caption
       font.bold: true
     }
@@ -1104,33 +1157,53 @@ Panel {
           }
         }
 
-        PanelSeparator { foreground: root.foreground; visible: root.selPipe === "input" }
+        PanelSeparator { foreground: root.foreground }
 
-        // Looper (Mic tab): record a take, hear it looped through the mic chain while you tweak.
-        Row {
-          visible: root.selPipe === "input"
+        // Footer: looper (Mic tab) on the left, master volume knob on the right.
+        Item {
           width: parent.width
-          spacing: Style.space(8)
-          LoopButton {
-            label: root.loopState === "rec" ? "■  Stop" : "●  Rec"
-            active: root.loopState === "rec"
-            tint: Commons.Color.urgent
-            onClicked: root.recPressed()
-          }
-          LoopButton {
-            label: root.loopState === "play" ? "■  Stop loop" : "▶  Loop"
-            active: root.loopState === "play"
-            enabled: root.loopSecs > 0 && root.loopState !== "rec"
-            onClicked: root.playPressed()
-          }
-          Txt {
+          height: volKnob.height
+          Row {
+            visible: root.selPipe === "input"
+            anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - x
-            color: root.loopState === "idle" ? root.dim : root.foreground
-            font.pixelSize: Style.font.caption
-            text: root.loopState === "rec" ? "Recording… " + root.loopSecs.toFixed(1) + " s (max 15)"
-                : root.loopState === "play" ? "Looping " + root.loopSecs.toFixed(1) + " s take through the mic chain · mic muted"
-                : root.loopSecs > 0 ? "Take: " + root.loopSecs.toFixed(1) + " s" : "Record a take, then loop it while you tweak"
+            width: parent.width - volKnob.width - Style.space(12)
+            spacing: Style.space(8)
+            LoopButton {
+              label: root.loopState === "rec" ? "■  Stop" : "●  Rec"
+              active: root.loopState === "rec"
+              tint: Commons.Color.urgent
+              onClicked: root.recPressed()
+            }
+            LoopButton {
+              label: root.loopState === "play" ? "■  Stop loop" : "▶  Loop"
+              active: root.loopState === "play"
+              enabled: root.loopSecs > 0 && root.loopState !== "rec"
+              onClicked: root.playPressed()
+            }
+            Txt {
+              anchors.verticalCenter: parent.verticalCenter
+              width: parent.width - x
+              color: root.loopState === "idle" ? root.dim : root.foreground
+              font.pixelSize: Style.font.caption
+              text: root.loopState === "rec" ? "Recording… " + root.loopSecs.toFixed(1) + " s (max 15)"
+                  : root.loopState === "play" ? "Looping " + root.loopSecs.toFixed(1) + " s take through the mic chain · mic muted"
+                  : root.loopSecs > 0 ? "Take: " + root.loopSecs.toFixed(1) + " s" : "Record a take, then loop it while you tweak"
+            }
+          }
+
+          // Master volume: the output the volume keys control. Double-click mutes.
+          Knob {
+            id: volKnob
+            anchors.right: parent.right
+            modelData: ({ key: "", label: "Volume", min: 0, max: 100, step: 1, unit: "%" })
+            external: true
+            externalValue: Math.round(root.volume * 100)
+            readoutText: root.volumeMuted ? "Muted" : Math.round(root.volume * 100) + "%"
+            opacity: root.volumeMuted ? 0.5 : (root.volumeSink ? 1 : 0.4)
+            enabled: !!root.volumeSink
+            onSetTo: function(v) { root.setVolume(v / 100) }
+            onReset: root.toggleMute()
           }
         }
       }
