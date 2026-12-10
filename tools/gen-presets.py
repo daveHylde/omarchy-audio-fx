@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Generate the Audio FX presets (Call, Studio, Speakers, Headphones) into a dir.
+"""Generate the Audio FX presets into a dir.
 
-Usage: gen-presets.py <outdir> [call_makeup] [studio_makeup]
+Mic: Meeting, Dictation, Podcast, Singing. Output: Speakers, Headphones.
+Usage: gen-presets.py <outdir> [meeting dictation podcast singing makeup dB]
 """
 import json, os, sys
 
 out = sys.argv[1]
-call_makeup = float(sys.argv[2]) if len(sys.argv) > 2 else 16.0
-studio_makeup = float(sys.argv[3]) if len(sys.argv) > 3 else 17.0
+mk = [float(x) for x in sys.argv[2:6]] + [None] * 4
+meeting_makeup = mk[0] if mk[0] is not None else 6.5
+dictation_makeup = mk[1] if mk[1] is not None else 5.0
+podcast_makeup = mk[2] if mk[2] is not None else 9.5
+singing_makeup = mk[3] if mk[3] is not None else 8.5
 
 GAINS = {"bypass": False, "input-gain": 0.0, "output-gain": 0.0}
 
@@ -48,41 +52,66 @@ def dfn(atten):
             "min-processing-buffer": 0, "post-filter-beta": 0.0}
 
 
+def deesser(threshold, ratio):
+    return {**GAINS, "detection": "RMS", "mode": "Split", "threshold": threshold, "ratio": ratio,
+            "laxity": 15, "makeup": 0.0, "f1-freq": 5500.0, "f2-freq": 6500.0,
+            "f1-level": 0.0, "f2-level": 12.0, "f2-q": 1.0, "sc-listen": False}
+
+
 def preset(pipe, chain):
     return {pipe: {"blocklist": [], "plugins_order": [k for k, _ in chain], **dict(chain)}}
 
 
 presets = {
-    # Calls: light touch. The call app re-processes (its own AGC / suppression),
-    # so no gate, no autogain, no stereo or reverb. One denoiser only.
-    ("input", "Call"): preset("input", [
-        ("filter#0", hpf(90.0, "x2")),                       # 12 dB/oct rumble + plosive cut
-        ("deepfilternet#0", dfn(30.0)),                      # gentle; turn off the app's suppression
-        ("equalizer#0", eq([("Bell", 180.0, -3.0, 0.8),      # proximity boom / mud (measured on this mic)
-                            ("Bell", 3500.0, 1.5, 1.0)])),   # a little presence for intelligibility
-        ("compressor#0", comp(-26.0, 2.5, 15.0, 150.0, -6.0, call_makeup)),  # 3-5 dB of levelling
-        ("limiter#0", limiter(-3.0)),                        # headroom for the app's own processing
+    # Mic presets: one per use, same skeleton, as few blocks as possible.
+    # clean (low cut, denoise) -> correct (EQ) -> level (compressor)
+    # -> polish (de-esser / reverb) -> limiter last.
+
+    # Meetings: the call app runs its own noise suppression and auto gain, so
+    # stay light. Turn off the app's noise suppression to avoid denoising twice.
+    ("input", "Meeting"): preset("input", [
+        ("filter#0", hpf(90.0, "x2")),
+        ("deepfilternet#0", dfn(30.0)),
+        ("equalizer#0", eq([("Bell", 180.0, -3.0, 0.8),       # proximity boom
+                            ("Bell", 3500.0, 1.5, 1.0)])),    # intelligibility
+        ("compressor#0", comp(-26.0, 2.5, 15.0, 150.0, -6.0, meeting_makeup)),
+        ("limiter#0", limiter(-3.0)),                         # headroom for the app
     ]),
-    # Recording / streaming: the broadcast chain. Clean -> correct -> level ->
-    # de-ess -> sweeten -> catch peaks -> (loudness) -> true-peak ceiling.
-    ("input", "Studio"): preset("input", [
-        ("filter#0", hpf(80.0, "x3")),                       # 18 dB/oct, before any dynamics
+    # Dictation: speech recognition wants a clean, steady, natural voice.
+    # Light denoise (artifacts hurt recognition more than noise), no tone shaping.
+    ("input", "Dictation"): preset("input", [
+        ("filter#0", hpf(80.0, "x2")),
+        ("deepfilternet#0", dfn(20.0)),
+        ("compressor#0", comp(-28.0, 2.0, 20.0, 200.0, -6.0, dictation_makeup)),
+        ("limiter#0", limiter(-3.0)),
+    ]),
+    # Podcast: the broadcast voice. Full cleanup, mud cut, presence and air,
+    # firmer levelling, de-esser after the boosts, -1 dBTP ceiling.
+    ("input", "Podcast"): preset("input", [
+        ("filter#0", hpf(80.0, "x3")),
         ("deepfilternet#0", dfn(40.0)),
-        ("expander#0", {**GAINS, "mode": "Downward", "threshold": -45.0, "ratio": 2.0, "knee": -6.0,
-                        "attack": 3.0, "release": 200.0, "hold": 0.0, "release-threshold": -80.01}),
-        ("equalizer#0", eq([("Bell", 180.0, -3.0, 0.8),      # boom
-                            ("Bell", 350.0, -2.0, 1.4),      # mud
-                            ("Bell", 700.0, -1.5, 2.0)])),   # boxiness
-        ("compressor#0", comp(-28.0, 3.0, 20.0, 120.0, -6.0, studio_makeup)),  # levelling, 4-6 dB
-        ("deesser#0", {**GAINS, "detection": "RMS", "mode": "Split", "threshold": -24.0, "ratio": 4.0,
-                       "laxity": 15, "makeup": 0.0, "f1-freq": 5500.0, "f2-freq": 6500.0,
-                       "f1-level": 0.0, "f2-level": 12.0, "f2-q": 1.0, "sc-listen": False}),
-        ("equalizer#1", eq([("Bell", 4000.0, 2.0, 1.0),      # presence
+        ("equalizer#0", eq([("Bell", 180.0, -3.0, 0.8),       # boom
+                            ("Bell", 350.0, -2.0, 1.4),       # mud
+                            ("Bell", 4000.0, 2.0, 1.0),       # presence
                             ("Hi-shelf", 11000.0, 2.5, 0.7)])),  # air
-        ("compressor#1", comp(-14.0, 5.0, 4.0, 70.0, -3.0, 1.0)),  # peak control, 2-3 dB
-        ("autogain#0", {**GAINS, "bypass": True, "target": -16.0, "reference": "Shortterm",
-                        "silence-threshold": -55.0, "maximum-history": 15, "force-silence": False}),
-        ("limiter#0", limiter(-1.0)),                        # -1 dBTP
+        ("compressor#0", comp(-28.0, 3.0, 10.0, 120.0, -6.0, podcast_makeup)),
+        ("deesser#0", deesser(-24.0, 4.0)),
+        ("limiter#0", limiter(-1.0)),
+    ]),
+    # Singing: no AI denoiser (it chews sustained notes and vibrato), slower
+    # compressor attack so the voice keeps its life, de-esser, a short plate-like
+    # reverb that puts the voice in a space.
+    ("input", "Singing"): preset("input", [
+        ("filter#0", hpf(80.0, "x3")),
+        ("equalizer#0", eq([("Bell", 250.0, -2.5, 1.0),       # mud
+                            ("Bell", 5000.0, 1.5, 0.8),       # presence
+                            ("Hi-shelf", 12000.0, 2.0, 0.7)])),  # air
+        ("compressor#0", comp(-26.0, 3.0, 25.0, 150.0, -8.0, singing_makeup)),
+        ("deesser#0", deesser(-26.0, 3.0)),
+        ("reverb#0", {**GAINS, "room-size": "Medium", "decay-time": 1.4, "hf-damp": 6000.0,
+                      "diffusion": 0.6, "amount": -14.0, "dry": 0.0, "predelay": 25.0,
+                      "bass-cut": 300.0, "treble-cut": 8000.0}),
+        ("limiter#0", limiter(-1.0)),
     ]),
     # Speakers: correction cuts below ~300 Hz only (dial them in on room modes),
     # optional loudness / bass enhancer, limiter last to protect the drivers.
