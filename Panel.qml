@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
@@ -159,6 +160,48 @@ Panel {
   function setGlobalBypass(on) {
     globalBypass = on
     send("global_bypass:" + (on ? 1 : 0))
+  }
+
+  // ---- Chain bypass: every block of one pipeline off, then back as it was ----
+  // EasyEffects' own global bypass covers mic and speakers at once, so a chain
+  // bypass turns off each block instead. The blocks' previous on/off states are
+  // kept in a state file so switching back restores them, even after a restart.
+  readonly property string bypassStatePath: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy-audio-fx/bypass.json"
+  property var savedBypass: ({})
+
+  function chainBypassed(pipe) {
+    var c = chains[pipe] || []
+    if (!c.length) return false
+    for (var i = 0; i < c.length; i++) if (!bypassed(c[i])) return false
+    return true
+  }
+
+  function setChainBypass(pipe, on) {
+    var c = chains[pipe] || [], saved = Object.assign({}, savedBypass), i
+    if (on) {
+      var was = {}
+      for (i = 0; i < c.length; i++) was[c[i].id] = bypassed(c[i])
+      saved[pipe] = was
+      for (i = 0; i < c.length; i++) set(prefix(c[i]) + ":bypass", true)
+    } else {
+      var prev = saved[pipe] || {}, any = false
+      for (i = 0; i < c.length; i++) if (prev[c[i].id] === false) any = true
+      // Nothing saved, or everything was already off: bring the whole chain back.
+      for (i = 0; i < c.length; i++) set(prefix(c[i]) + ":bypass", any ? prev[c[i].id] !== false : false)
+      delete saved[pipe]
+    }
+    savedBypass = saved
+    bypassFile.setText(JSON.stringify(saved) + "\n")
+  }
+
+  Process { id: mkState; running: true; command: ["mkdir", "-p", root.bypassStatePath.replace(/\/[^\/]*$/, "")] }
+
+  FileView {
+    id: bypassFile
+    path: root.bypassStatePath
+    atomicWrites: true
+    printErrors: false
+    onLoaded: { try { root.savedBypass = JSON.parse(text()) || {} } catch (e) { root.savedBypass = {} } }
   }
 
   function set(key, value) {
@@ -426,8 +469,9 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: ""
-    tooltipText: root.globalBypass ? "Audio FX (bypassed)" : "Audio FX"
-    opacity: root.globalBypass ? 0.5 : 1
+    readonly property var off: [root.chainBypassed("input") ? "mic" : "", root.chainBypassed("output") ? "speakers" : ""].filter(function(x) { return x })
+    tooltipText: root.globalBypass ? "Audio FX (all bypassed)" : off.length ? "Audio FX (" + off.join(" + ") + " bypassed)" : "Audio FX"
+    opacity: root.globalBypass || off.length === 2 ? 0.5 : 1
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.bar.run("easyeffects")
       else root.toggle()
@@ -570,10 +614,36 @@ Panel {
     width: parent.width
     spacing: Style.space(4)
 
-    Txt {
-      text: root.presetNames[chainCol.pipe] ? "Preset  ·  " + root.presetNames[chainCol.pipe] : "No preset loaded"
-      color: root.dim
-      font.pixelSize: Style.font.caption
+    Item {
+      width: parent.width
+      height: chainSwitch.implicitHeight
+      readonly property bool off: root.chainBypassed(chainCol.pipe)
+      Txt {
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        text: root.presetNames[chainCol.pipe] ? "Preset  ·  " + root.presetNames[chainCol.pipe] : "No preset loaded"
+        color: root.dim
+        font.pixelSize: Style.font.caption
+      }
+      Txt {
+        anchors.right: chainSwitch.left
+        anchors.rightMargin: Style.space(6)
+        anchors.verticalCenter: parent.verticalCenter
+        text: parent.off ? chainCol.label.toUpperCase() + " BYPASSED" : "Bypass " + chainCol.label.toLowerCase()
+        color: parent.off ? Commons.Color.urgent : root.dim
+        font.pixelSize: Style.font.caption
+        font.bold: parent.off
+      }
+      ToggleSwitch {
+        id: chainSwitch
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        visible: (root.chains[chainCol.pipe] || []).length > 0
+        checked: parent.off
+        foreground: root.foreground
+        accent: Commons.Color.urgent
+        onToggled: root.setChainBypass(chainCol.pipe, !parent.off)
+      }
     }
     Flickable {
       width: parent.width
@@ -762,23 +832,19 @@ Panel {
             text: "Audio FX"
             font.bold: true
           }
-          Row {
+          // Only shown if EasyEffects' own global bypass (mic and speakers) is on.
+          Txt {
+            visible: root.globalBypass
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(6)
-            Txt {
-              anchors.verticalCenter: parent.verticalCenter
-              text: root.globalBypass ? "BYPASSED" : "Bypass all"
-              color: root.globalBypass ? Commons.Color.urgent : root.dim
-              font.pixelSize: Style.font.caption
-              font.bold: root.globalBypass
-            }
-            ToggleSwitch {
-              anchors.verticalCenter: parent.verticalCenter
-              checked: root.globalBypass
-              foreground: root.foreground
-              accent: Commons.Color.urgent
-              onToggled: root.setGlobalBypass(!root.globalBypass)
+            text: "EasyEffects bypassed  ·  turn on"
+            color: Commons.Color.urgent
+            font.pixelSize: Style.font.caption
+            font.bold: true
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.setGlobalBypass(false)
             }
           }
           Txt {

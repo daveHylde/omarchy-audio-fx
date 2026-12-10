@@ -20,8 +20,10 @@ loop it through the chain while you tweak by ear.
   (click twice).
 - **Knobs:** drag up/down or scroll. Hold Shift for fine steps. Double-click
   resets to the value it had when the popover opened. Changes apply live.
-- **Bypass all:** one switch turns off EasyEffects' processing entirely. The
-  bar icon fades while bypassed.
+- **Chain bypass:** each chain has its own switch, so you can bypass the mic
+  without touching the speakers (or the other way round). Switching it back
+  restores each block's on/off state, even after a restart. The bar tooltip
+  says what's bypassed.
 - **Looper:** **● Rec** records up to 15 s of the raw mic. Stop early and it
   starts looping right away. **▶ Loop** plays the take through the mic chain
   to your speakers, so every knob change is heard on the same take.
