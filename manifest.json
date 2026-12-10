@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "davehylde.audio-fx",
+  "name": "Audio FX",
+  "version": "0.1.0",
+  "author": "David Hyldgaard",
+  "license": "MIT",
+  "description": "EasyEffects mic and speaker chains as a pedalboard: pick a block, turn its knobs, bypass it or everything, and loop a recorded take while you tweak.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Audio FX",
+    "description": "EasyEffects mic + speaker signal chains with live knobs, global bypass and a looper.",
+    "category": "Audio",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

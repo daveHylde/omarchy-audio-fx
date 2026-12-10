@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# fx-loop: record a few seconds of the raw mic, then loop it through the
+# EasyEffects input chain and out to the speakers, so you can tweak the chain
+# while hearing the same take over and over.
+#
+#   fx-loop rec [secs]   record the raw mic (default max 15 s; `fx-loop stop` ends early)
+#   fx-loop play         loop the take through the mic chain to the speakers
+#   fx-loop stop         stop recording/looping, give the chain back to the mic
+#   fx-loop status       idle | rec | play, then the take length in seconds
+#
+# While looping the mic is unplugged from the chain, so apps listening to
+# "Easy Effects Source" hear the loop instead of you.
+#
+# Part of the Audio FX omarchy plugin: https://github.com/daveHylde/omarchy-audio-fx
+set -eu
+
+for bin in pw-link pw-record pw-play pactl; do
+  command -v "$bin" >/dev/null || { echo "fx-loop: $bin not found (install pipewire / libpulse)" >&2; exit 1; }
+done
+
+dir="${XDG_RUNTIME_DIR:-/tmp}/fx-loop"
+take="$dir/take.raw"
+rate=48000
+fmt=(--raw --rate "$rate" --channels 1 --format s16)
+mkdir -p "$dir"
+
+mic() {
+  local d
+  d=$(sed -n 's/^inputDevice=//p' "$HOME/.config/easyeffects/db/easyeffectsrc" 2>/dev/null | head -n1)
+  [[ -n $d ]] || d=$(pactl list sources short | awk '$2 ~ /^alsa_input/ {print $2; exit}')
+  echo "$d"
+}
+
+speakers() {
+  local d
+  d=$(sed -n '/^\[StreamOutputs\]/,/^\[/s/^outputDevice=//p' "$HOME/.config/easyeffects/db/easyeffectsrc" 2>/dev/null | head -n1)
+  [[ -n $d ]] || d=$(pactl list sinks short | awk '$2 ~ /^alsa_output/ {print $2; exit}')
+  echo "$d"
+}
+
+# Roles run in their own session (pid = process group); alive while any member is.
+# The mic's output port feeding chain channel $2 (FL/FR): same channel if the
+# mic has it, else its first port (mono mics expose capture_MONO).
+mic_port() {
+  local ports p
+  ports=$(pw-link -o | grep "^$1:capture_" || true)
+  p=$(grep -m1 "_$2\$" <<<"$ports" || true)
+  [[ -n $p ]] || p=$(head -n1 <<<"$ports")
+  echo "$p"
+}
+
+alive() { [[ -f $dir/$1.pid ]] && kill -0 -- "-$(cat "$dir/$1.pid")" 2>/dev/null; }
+
+kill_role() {
+  if [[ -f $dir/$1.pid ]]; then
+    # Each role runs in its own session; kill the whole group.
+    kill -- "-$(cat "$dir/$1.pid")" 2>/dev/null || true
+    rm -f "$dir/$1.pid"
+  fi
+}
+
+# The first EasyEffects input plugin node (what the mic feeds), e.g. ee_sie_filter.
+entry() {
+  pw-link -l | awk -v m="$(mic):" '
+    index($0, m) == 1 { inmic = 1; next }
+    /^[^ ]/ { inmic = 0 }
+    inmic && !found && /\|->/ { sub(/.*\|-> /, ""); sub(/:.*/, ""); if ($0 ~ /^ee_sie_/) { print; found = 1 } }' || true
+}
+
+take_secs() {
+  [[ -f $take ]] || { echo 0; return; }
+  awk -v b="$(stat -c %s "$take")" -v r="$rate" 'BEGIN { printf "%.1f\n", b / (2 * r) }'
+}
+
+status() {
+  if alive rec; then echo rec
+  elif alive play; then echo play
+  else echo idle
+  fi
+  take_secs
+}
+
+stop() {
+  kill_role rec
+  if [[ -f $dir/play.pid || -f $dir/entry ]]; then
+    kill_role play
+    local e m sp
+    e=$(cat "$dir/entry" 2>/dev/null || true)
+    m=$(mic)
+    if [[ -n $e ]]; then
+      for ch in FL FR; do pw-link "$(mic_port "$m" "$ch")" "$e:input_$ch" 2>/dev/null || true; done
+    fi
+    sp=$(cat "$dir/speakers" 2>/dev/null || true)
+    if [[ -n $sp ]]; then
+      for ch in FL FR; do pw-link -d "easyeffects_source:capture_$ch" "$sp:playback_$ch" 2>/dev/null || true; done
+    fi
+    rm -f "$dir/entry" "$dir/speakers"
+  fi
+}
+
+rec() {
+  local secs=${1:-15}
+  stop
+  rm -f "$take"
+  setsid bash -c 'echo $$ > "$1/rec.pid"; exec timeout "$2" pw-record "${@:5}" --target "$3" "$4"' \
+    _ "$dir" "$secs" "$(mic)" "$take" "${fmt[@]}" </dev/null >/dev/null 2>&1 &
+  sleep 0.2
+}
+
+play() {
+  [[ -s $take ]] || { echo "fx-loop: nothing recorded yet" >&2; exit 1; }
+  stop
+  setsid "$0" _session </dev/null >"$dir/log" 2>&1 &
+  # Wait until the take is actually feeding the chain.
+  local i
+  for i in $(seq 50); do
+    pw-link -l | grep -A1 '^fx-loop-player:output_MONO' | grep -q 'ee_sie_' && return 0
+    sleep 0.1
+  done
+  echo "fx-loop: could not route the loop into the EasyEffects input chain" >&2
+  stop
+  exit 1
+}
+
+# Runs detached for the whole loop: monitor, player, and a watchdog that keeps
+# the take (not the mic) plugged into the chain, since EasyEffects rebuilds it
+# whenever its graph changes.
+session() {
+  echo $$ > "$dir/play.pid"
+  local m e sp
+  m=$(mic)
+  sp=$(speakers)
+  echo "$sp" > "$dir/speakers"
+  # A reader keeps the EasyEffects input chain running; the chain's output is
+  # linked straight to the speakers (a loopback stream would stall the graph).
+  pw-record "${fmt[@]}" --channels 2 -P "{ node.name = fx-loop-keepalive }" --target easyeffects_source - >/dev/null &
+  while :; do cat "$take"; done | pw-play "${fmt[@]}" \
+    -P "{ node.name = fx-loop-player node.autoconnect = false }" - &
+  while :; do
+    e=$(entry)
+    # Mic already unplugged: stick with the last entry while it still exists.
+    [[ -z $e && -f $dir/entry ]] && pw-link -i | grep -q "^$(cat "$dir/entry"):" && e=$(cat "$dir/entry")
+    if [[ -n $e ]] && pw-link -o | grep -q '^fx-loop-player:'; then
+      echo "$e" > "$dir/entry"
+      for ch in FL FR; do
+        pw-link -d "$(mic_port "$m" "$ch")" "$e:input_$ch" 2>/dev/null || true
+        pw-link "fx-loop-player:output_MONO" "$e:input_$ch" 2>/dev/null || true
+        pw-link "easyeffects_source:capture_$ch" "$sp:playback_$ch" 2>/dev/null || true
+      done
+    fi
+    sleep 0.5
+  done
+}
+
+case "${1:-status}" in
+  rec) rec "${2:-15}" ;;
+  play) play ;;
+  stop) stop ;;
+  status) status ;;
+  _session) session ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
