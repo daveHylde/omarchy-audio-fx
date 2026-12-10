@@ -288,11 +288,152 @@ Panel {
 
   Process {
     id: micSourceProc
-    command: ["sh", "-c", "sed -n '/^\\[StreamInputs\\]/,/^\\[/s/^inputDevice=//p' \"${XDG_CONFIG_HOME:-$HOME/.config}/easyeffects/db/easyeffectsrc\" 2>/dev/null | head -1"]
+    // Two lines: EasyEffects' input device, then its output device.
+    command: ["sh", "-c", "f=\"${XDG_CONFIG_HOME:-$HOME/.config}/easyeffects/db/easyeffectsrc\"; i=$(sed -n '/^\\[StreamInputs\\]/,/^\\[/s/^inputDevice=//p' \"$f\" 2>/dev/null | head -1); o=$(sed -n '/^\\[StreamOutputs\\]/,/^\\[/s/^outputDevice=//p' \"$f\" 2>/dev/null | head -1); printf '%s\\n%s\\n' \"$i\" \"$o\""]
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.micSourceName = text.trim()
+      onStreamFinished: {
+        var l = text.split("\n")
+        root.micSourceName = (l[0] || "").trim()
+        root.outDeviceName = (l[1] || "").trim()
+      }
     }
+  }
+
+  // ---- Devices: which mic feeds the input chain, which output the output chain plays to ----
+  // EasyEffects can only change these on restart; fx-device does that and puts
+  // the presets back (about a second without sound).
+  property string outDeviceName: ""
+  property string choosingDevice: ""     // pipe whose device picker is open
+  property bool switchingDevice: false
+  property var rebypass: []               // chains to bypass again after the restart
+  readonly property string fxDevice: decodeURIComponent(Qt.resolvedUrl("fx-device").toString().replace(/^file:\/\//, ""))
+
+  function devicesFor(pipe) {
+    var nodes = Pipewire.nodes ? Pipewire.nodes.values : [], out = []
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i]
+      if (!n || n.isStream || !n.audio || n.isSink !== (pipe === "output")) continue
+      var name = String(n.name)
+      if (name.indexOf("easyeffects_") === 0 || name.indexOf(".monitor") >= 0) continue
+      out.push({ name: name, label: String(n.description || n.nickname || name) })
+    }
+    return out
+  }
+  function deviceName(pipe) { return pipe === "input" ? micSourceName : outDeviceName }
+  function deviceLabel(pipe) {
+    var name = deviceName(pipe), list = devicesFor(pipe)
+    for (var i = 0; i < list.length; i++) if (list[i].name === name) return list[i].label
+    return name ? name + " (not connected)" : "Default device"
+  }
+
+  function switchDevice(pipe, name) {
+    choosingDevice = ""
+    if (busy || switchingDevice || name === deviceName(pipe)) return
+    if (loopState !== "idle") loop("stop")
+    flushPending()
+    rebypass = pipes.filter(function(p) { return root.chainBypassed(p) })
+    switchingDevice = true
+    sock.running = false
+    deviceProc.command = [fxDevice, pipe, name]
+    deviceProc.running = true
+  }
+
+  Process {
+    id: deviceProc
+    stderr: StdioCollector { id: deviceErr; waitForEnd: true }
+    onExited: function(code) {
+      root.switchingDevice = false
+      root.dirty = {}
+      root.error = code === 0 ? "" : (deviceErr.text.trim() || "Could not switch device")
+      micSourceProc.running = true
+      volumeSinkProc.running = true
+      if (root.opened) sock.running = true
+      root.restartSpectrum()
+    }
+  }
+
+  // ---- Response graph: the chain's EQ + low-cut curve over a live spectrum ----
+  readonly property real gLo: 30       // graph range in Hz; fx-spectrum uses the same
+  readonly property real gHi: 15000
+  readonly property real gDb: 18       // EQ curve: ±gDb across the full height
+  property var spectrum: []            // dBFS per band, from fx-spectrum
+  readonly property string fxSpectrum: decodeURIComponent(Qt.resolvedUrl("fx-spectrum").toString().replace(/^file:\/\//, ""))
+  readonly property string specWant: opened && !switchingDevice ? selPipe : ""
+  onSpecWantChanged: restartSpectrum()
+
+  function restartSpectrum() {
+    specProc.running = false
+    spectrum = []
+    if (specWant) Qt.callLater(function() {
+      if (!root.specWant || specProc.running) return
+      specProc.command = [root.fxSpectrum, root.specWant]
+      specProc.running = true
+    })
+  }
+
+  Process {
+    id: specProc
+    stdout: SplitParser {
+      onRead: function(line) {
+        var v = line.split(" ")
+        for (var i = 0; i < v.length; i++) v[i] = Number(v[i])
+        root.spectrum = v
+      }
+    }
+    // The capture ends when EasyEffects restarts; try again shortly.
+    onExited: if (root.specWant) specRetry.restart()
+  }
+  Timer { id: specRetry; interval: 1500; onTriggered: if (!specProc.running) root.restartSpectrum() }
+
+  // Gain in dB of one RBJ biquad at f (48 kHz). Unknown types are flat.
+  function biquadDb(t, f0, g, q, f) {
+    var fs = 48000, w0 = 2 * Math.PI * Math.min(f0, fs * 0.45) / fs
+    var cw = Math.cos(w0), al = Math.sin(w0) / (2 * Math.max(q, 0.05))
+    var A = Math.pow(10, g / 40), sa = 2 * Math.sqrt(A) * al
+    var b0, b1, b2, a0, a1, a2
+    if (t === "Bell") { b0 = 1 + al * A; b1 = -2 * cw; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cw; a2 = 1 - al / A }
+    else if (t === "Lo-shelf") {
+      b0 = A * ((A + 1) - (A - 1) * cw + sa); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - sa)
+      a0 = (A + 1) + (A - 1) * cw + sa; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - sa
+    } else if (t === "Hi-shelf") {
+      b0 = A * ((A + 1) + (A - 1) * cw + sa); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - sa)
+      a0 = (A + 1) - (A - 1) * cw + sa; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - sa
+    } else if (t === "High-pass" || t === "Hi-pass") { b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = b0; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al }
+    else if (t === "Low-pass" || t === "Lo-pass") { b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = b0; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al }
+    else return 0
+    var w = 2 * Math.PI * f / fs, c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w)
+    var nr = b0 + b1 * c1 + b2 * c2, ni = b1 * s1 + b2 * s2
+    var dr = a0 + a1 * c1 + a2 * c2, di = a1 * s1 + a2 * s2
+    return 10 * Math.log(Math.max(1e-12, (nr * nr + ni * ni) / (dr * dr + di * di))) / Math.LN10
+  }
+
+  // The active (not bypassed) EQ bands and low/high cuts of a chain, as a curve.
+  readonly property var eqCurve: responseCurve(selPipe, values, chains)
+  function responseCurve(pipe, vals, chs) {
+    var c = chs[pipe] || [], st = [], i, s
+    for (i = 0; i < c.length; i++) {
+      var b = c[i], p = prefix(b)
+      if (vals[p + ":bypass"] === true) continue
+      if (b.type === "equalizer") {
+        for (var k = 0; k < b.bands; k++) {
+          var f0 = vals[p + ":band" + k + "Frequency"]
+          if (f0 === undefined) continue
+          st.push({ t: (b.bandTypes || [])[k] || "Bell", f0: f0, g: vals[p + ":band" + k + "Gain"] || 0, q: vals[p + ":band" + k + "Q"] || 0.7 })
+        }
+      } else if (b.type === "filter" && vals[p + ":frequency"] !== undefined) {
+        // Each slope step (x1, x2, ...) is another 12 dB/octave section.
+        for (s = 0; s < (b.slope || 1); s++)
+          st.push({ t: b.ftype, f0: vals[p + ":frequency"], g: 0, q: vals[p + ":quality"] || 0.707 })
+      }
+    }
+    var pts = 96, db = []
+    for (i = 0; i < pts; i++) {
+      var f = gLo * Math.pow(gHi / gLo, i / (pts - 1)), sum = 0
+      for (s = 0; s < st.length; s++) sum += biquadDb(st[s].t, st[s].f0, st[s].g, st[s].q, f)
+      db.push(sum)
+    }
+    return { active: st.length > 0, db: db }
   }
 
   // ---- Presets: list per pipeline, switch with load_preset --------------------
@@ -398,11 +539,21 @@ Panel {
   function onReply(line) {
     if (line === "@@nosocat") { missingSocat = true; error = "socat is not installed (sudo pacman -S socat)"; return }
     var key = getQueue.shift()
-    if (key === undefined || line.indexOf("error") === 0) return
-    var v = values
-    v[key] = line === "true" ? true : line === "false" ? false : Number(line)
-    values = Object.assign({}, v)
-    if (defaults[key] === undefined) defaults[key] = v[key]
+    if (key !== undefined && line.indexOf("error") !== 0) {
+      var v = values
+      v[key] = line === "true" ? true : line === "false" ? false : Number(line)
+      values = Object.assign({}, v)
+      if (defaults[key] === undefined) defaults[key] = v[key]
+    }
+    // After a device switch restarted EasyEffects, bypass the chains that were bypassed.
+    if (!getQueue.length && rebypass.length) {
+      var r = rebypass
+      rebypass = []
+      for (var p = 0; p < r.length; p++) {
+        var c = chains[r[p]] || []
+        for (var i = 0; i < c.length; i++) set(prefix(c[i]) + ":bypass", true)
+      }
+    }
   }
 
   // chainProc output: per pipeline a "@@<pipe> <preset>" line, then the preset JSON.
@@ -418,9 +569,14 @@ Panel {
       try {
         var cfg = JSON.parse(parts[i].slice(nl + 1))[pipe]
         for (var j = 0; j < cfg.plugins_order.length; j++) {
-          var id = cfg.plugins_order[j], idp = id.split("#")
+          var id = cfg.plugins_order[j], idp = id.split("#"), conf = cfg[id] || {}
+          // Band types and filter shape don't have knobs; the response graph needs them.
+          var types = []
+          for (var bi = 0; bi < (conf["num-bands"] || 0); bi++)
+            types.push(((conf.left || {})["band" + bi] || {}).type || "Bell")
           out[pipe].push({ pipe: pipe, id: id, type: idp[0], inst: idp[1] || "0",
-                           bands: (cfg[id] || {})["num-bands"] || 0 })
+                           bands: conf["num-bands"] || 0, bandTypes: types,
+                           ftype: conf.type || "", slope: parseInt(String(conf.slope || "x1").slice(1)) || 1 })
         }
       } catch (e) {
         error = "Could not read preset " + name
@@ -566,7 +722,7 @@ Panel {
     command: ["sh", "-c", "command -v socat >/dev/null || { echo @@nosocat; exit 1; }; exec socat - UNIX-CONNECT:\"$XDG_RUNTIME_DIR/EasyEffectsServer\""]
     stdout: SplitParser { onRead: function(line) { root.onReply(line) } }
     onRunningChanged: if (running) chainProc.running = true
-    onExited: if (root.opened && !root.missingSocat) root.error = "EasyEffects is not running"
+    onExited: if (root.opened && !root.missingSocat && !root.switchingDevice) root.error = "EasyEffects is not running"
   }
 
   Process {
@@ -634,7 +790,7 @@ Panel {
   }
 
   onOpenedChanged: {
-    if (opened) { defaults = {}; error = ""; adding = false; confirmRemove = ""; choosingPreset = ""; presetListProc.running = true; volumeSinkProc.running = true; micSourceProc.running = true; sock.running = true }
+    if (opened) { defaults = {}; error = ""; adding = false; confirmRemove = ""; choosingPreset = ""; choosingDevice = ""; presetListProc.running = true; volumeSinkProc.running = true; micSourceProc.running = true; sock.running = true }
     else { flushPending(); sock.running = false; if (loopState !== "idle") loop("stop") }
   }
 
@@ -643,7 +799,7 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: ""
-    readonly property var off: [root.chainBypassed("input") ? "mic" : "", root.chainBypassed("output") ? "speakers" : ""].filter(function(x) { return x })
+    readonly property var off: [root.chainBypassed("input") ? "input" : "", root.chainBypassed("output") ? "output" : ""].filter(function(x) { return x })
     tooltipText: root.globalBypass ? "Audio FX (all bypassed)" : off.length ? "Audio FX (" + off.join(" + ") + " bypassed)" : "Audio FX"
     opacity: root.globalBypass || off.length === 2 ? 0.5 : 1
     onPressed: function(mouseButton) {
@@ -804,14 +960,14 @@ Panel {
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onClicked: { root.adding = false; root.choosingPreset = root.choosingPreset === chainCol.pipe ? "" : chainCol.pipe }
+          onClicked: { root.adding = false; root.choosingDevice = ""; root.choosingPreset = root.choosingPreset === chainCol.pipe ? "" : chainCol.pipe }
         }
       }
       Txt {
         anchors.right: chainSwitch.left
         anchors.rightMargin: Style.space(6)
         anchors.verticalCenter: parent.verticalCenter
-        text: parent.off ? chainCol.label.toUpperCase() + " BYPASSED" : "Bypass " + chainCol.label.toLowerCase()
+        text: parent.off ? chainCol.label.toUpperCase() + " CHAIN BYPASSED" : "Bypass " + chainCol.label.toLowerCase() + " chain"
         color: parent.off ? Commons.Color.urgent : root.dim
         font.pixelSize: Style.font.caption
         font.bold: parent.off
@@ -920,7 +1076,105 @@ Panel {
     }
   }
 
-  // Adjustment wheel: drag up/down or scroll; Shift for fine; double-click resets.
+  // Response graph: the live spectrum of the chain's output (filled), with the
+  // curve of its active EQ bands and low cut on top (accent line, ±gDb).
+  component ResponseGraph: Item {
+    id: rg
+    readonly property var spec: root.spectrum
+    readonly property var curve: root.eqCurve
+    onSpecChanged: cv.requestPaint()
+    onCurveChanged: cv.requestPaint()
+    function xOf(f) { return width * Math.log(f / root.gLo) / Math.log(root.gHi / root.gLo) }
+    function css(c, a) { return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255) + "," + a + ")" }
+
+    Rectangle {
+      anchors.fill: parent
+      radius: Style.cornerRadius
+      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.04)
+      border.width: 1
+      border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
+    }
+
+    Canvas {
+      id: cv
+      anchors.fill: parent
+      anchors.margins: 1
+      onWidthChanged: requestPaint()
+      onHeightChanged: requestPaint()
+      onPaint: {
+        var ctx = getContext("2d"), w = width, h = height, i
+        ctx.reset()
+        // Grid: 100 Hz, 1 kHz, 10 kHz and the 0 dB line of the EQ curve.
+        ctx.strokeStyle = rg.css(root.foreground, 0.10)
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        var grid = [100, 1000, 10000]
+        for (i = 0; i < grid.length; i++) { var gx = Math.round(rg.xOf(grid[i])) + 0.5; ctx.moveTo(gx, 0); ctx.lineTo(gx, h) }
+        for (var dx = 0; dx < w; dx += 6) { ctx.moveTo(dx, Math.round(h / 2) + 0.5); ctx.lineTo(dx + 3, Math.round(h / 2) + 0.5) }
+        ctx.stroke()
+
+        // Live spectrum, -80..0 dBFS bottom to top.
+        var s = rg.spec
+        if (s.length) {
+          ctx.beginPath()
+          ctx.moveTo(0, h)
+          for (i = 0; i < s.length; i++) {
+            var t = Math.max(0, Math.min(1, (s[i] + 80) / 80))
+            ctx.lineTo(w * (i + 0.5) / s.length, h * (1 - t))
+          }
+          ctx.lineTo(w, h)
+          ctx.closePath()
+          ctx.fillStyle = rg.css(root.foreground, 0.16)
+          ctx.fill()
+        }
+
+        // EQ curve.
+        var c = rg.curve.db
+        ctx.beginPath()
+        for (i = 0; i < c.length; i++) {
+          var y = h / 2 - Math.max(-1, Math.min(1, c[i] / root.gDb)) * (h / 2 - 2)
+          if (i === 0) ctx.moveTo(0, y); else ctx.lineTo(w * i / (c.length - 1), y)
+        }
+        ctx.strokeStyle = rg.curve.active ? rg.css(root.accent, 0.95) : rg.css(root.foreground, 0.25)
+        ctx.lineWidth = 2
+        ctx.stroke()
+      }
+    }
+
+    Repeater {
+      model: [{ f: 100, t: "100" }, { f: 1000, t: "1k" }, { f: 10000, t: "10k" }]
+      delegate: Txt {
+        required property var modelData
+        x: rg.xOf(modelData.f) + Style.space(3)
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Style.space(1)
+        text: modelData.t
+        color: root.dim
+        opacity: 0.7
+        font.pixelSize: Style.font.caption * 0.8
+      }
+    }
+    // Top left: what the looper is doing. Top right: what's drawn.
+    Txt {
+      anchors.left: parent.left; anchors.top: parent.top
+      anchors.margins: Style.space(4)
+      visible: root.selPipe === "input" && root.loopState !== "idle"
+      text: root.loopState === "rec" ? "● REC  " + root.loopSecs.toFixed(1) + " / 15 s" : "LOOP · mic muted"
+      color: root.loopState === "rec" ? Commons.Color.urgent : root.accent
+      font.pixelSize: Style.font.caption * 0.85
+      font.bold: true
+    }
+    Txt {
+      anchors.right: parent.right; anchors.top: parent.top
+      anchors.margins: Style.space(4)
+      text: rg.curve.active ? "EQ" : "FLAT"
+      color: rg.curve.active ? root.accent : root.dim
+      opacity: 0.8
+      font.pixelSize: Style.font.caption * 0.8
+      font.bold: true
+    }
+  }
+
   // Vertical input meter, -60..0 dBFS. Shaded band = speech target (-12..-6 dB),
   // red top = near clipping. The thin line holds the recent peak.
   component MicMeter: Item {
@@ -983,6 +1237,7 @@ Panel {
     }
   }
 
+  // Adjustment wheel: drag up/down or scroll; Shift for fine; double-click resets.
   component Knob: Item {
     id: knob
     required property var modelData
@@ -1149,20 +1404,77 @@ Panel {
           color: Commons.Color.urgent
         }
 
-        // Tabs: one signal chain each. Mic: MIC → pedals → OUT, Speakers: APPS → pedals → SPKR.
-        ButtonGroup {
-          options: [{ value: "input", label: "Mic" }, { value: "output", label: "Speakers" }]
-          value: root.selPipe
-          foreground: root.foreground
-          accent: root.accent
-          fontFamily: root.fontFamily
-          fontSize: Style.font.caption
-          focusable: false
-          onChanged: function(v) { root.showTab(v) }
+        // Tabs: one signal chain each. Input: MIC → pedals → OUT, Output: APPS → pedals → SPKR.
+        // On the right, the device the shown chain records from or plays to.
+        Item {
+          width: parent.width
+          height: tabs.implicitHeight
+          ButtonGroup {
+            id: tabs
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            options: [{ value: "input", label: "Input" }, { value: "output", label: "Output" }]
+            value: root.selPipe
+            foreground: root.foreground
+            accent: root.accent
+            fontFamily: root.fontFamily
+            fontSize: Style.font.caption
+            focusable: false
+            onChanged: function(v) { root.choosingDevice = ""; root.showTab(v) }
+          }
+          Txt {
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, parent.width - tabs.width - Style.space(16))
+            horizontalAlignment: Text.AlignRight
+            text: (root.selPipe === "input" ? "  " : "  ") + root.deviceLabel(root.selPipe) + "  ▾"
+            color: root.choosingDevice === root.selPipe || deviceArea.containsMouse ? root.foreground : root.dim
+            font.pixelSize: Style.font.caption
+            opacity: root.switchingDevice ? 0.4 : 1
+            MouseArea {
+              id: deviceArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: if (!root.switchingDevice) {
+                root.adding = false; root.choosingPreset = ""
+                root.choosingDevice = root.choosingDevice === root.selPipe ? "" : root.selPipe
+              }
+            }
+          }
         }
 
-        ChainRow { visible: root.selPipe === "input"; pipe: "input"; label: "Mic"; from: "MIC"; to: "OUT" }
-        ChainRow { visible: root.selPipe === "output"; pipe: "output"; label: "Speakers"; from: "APPS"; to: "SPKR" }
+        // Device picker (click the device name).
+        Column {
+          visible: root.choosingDevice === root.selPipe
+          width: parent.width
+          spacing: Style.space(4)
+          Flow {
+            width: parent.width
+            spacing: Style.space(6)
+            Repeater {
+              model: root.choosingDevice ? root.devicesFor(root.choosingDevice) : []
+              delegate: LoopButton {
+                required property var modelData
+                label: modelData.label
+                active: modelData.name === root.deviceName(root.selPipe)
+                onClicked: root.switchDevice(root.selPipe, modelData.name)
+              }
+            }
+          }
+          Txt {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            elide: Text.ElideNone
+            text: "Switching restarts EasyEffects: about a second of silence on both chains."
+                + (root.dirty.input || root.dirty.output ? " Unsaved knob changes (•) are dropped." : "")
+            color: root.dim
+            font.pixelSize: Style.font.caption
+          }
+        }
+
+        ChainRow { visible: root.selPipe === "input"; pipe: "input"; label: "Input"; from: "MIC"; to: "OUT" }
+        ChainRow { visible: root.selPipe === "output"; pipe: "output"; label: "Output"; from: "APPS"; to: "SPKR" }
 
         PanelSeparator { foreground: root.foreground; visible: root.block !== null }
 
@@ -1246,7 +1558,8 @@ Panel {
             anchors.rightMargin: Style.space(12)
             wrapMode: Text.WordWrap
             elide: Text.ElideNone
-            text: root.busy ? "Updating chain…"
+            text: root.switchingDevice ? "Switching device: restarting EasyEffects…"
+                : root.busy ? "Updating chain…"
                 : "Drag or scroll a knob (Shift: fine), double-click resets. Dot or right-click bypasses. Drag a pedal to move it, + adds one."
             color: root.dim
             font.pixelSize: Style.font.caption
@@ -1269,41 +1582,48 @@ Panel {
 
         PanelSeparator { foreground: root.foreground }
 
-        // Footer: looper (Mic tab) on the left, master volume knob on the right.
+        // Footer: looper buttons stacked on the left (Input tab), the response
+        // graph in the middle, then the mic meter + gain or the master volume.
         Item {
           width: parent.width
-          height: volKnob.height
-          Row {
+          height: Math.max(volKnob.height, loopCol.visible ? loopCol.implicitHeight : 0)
+          Column {
+            id: loopCol
             visible: root.selPipe === "input"
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - volKnob.width - micMeter.width - Style.space(24)
-            spacing: Style.space(8)
+            spacing: Style.space(6)
+            // Both buttons as wide as the widest label they can show.
+            readonly property real bw: loopMetrics.width + Style.space(20)
+            TextMetrics { id: loopMetrics; font.family: root.fontFamily; font.pixelSize: Style.font.caption; font.bold: true; text: "▶  Loop 15.0 s" }
             LoopButton {
-              label: root.loopState === "rec" ? "■  Stop" : "●  Rec"
+              width: loopCol.bw
+              label: root.loopState === "rec" ? "■  " + root.loopSecs.toFixed(1) + " s" : "●  Rec"
               active: root.loopState === "rec"
               tint: Commons.Color.urgent
               onClicked: root.recPressed()
             }
             LoopButton {
-              label: root.loopState === "play" ? "■  Stop loop" : "▶  Loop"
+              width: loopCol.bw
+              label: root.loopState === "play" ? "■  Stop"
+                   : root.loopSecs > 0 ? "▶  Loop " + root.loopSecs.toFixed(1) + " s" : "▶  Loop"
               active: root.loopState === "play"
               enabled: root.loopSecs > 0 && root.loopState !== "rec"
               onClicked: root.playPressed()
             }
-            Txt {
-              anchors.verticalCenter: parent.verticalCenter
-              width: parent.width - x
-              color: root.loopState === "idle" ? root.dim : root.foreground
-              font.pixelSize: Style.font.caption
-              text: root.loopState === "rec" ? "Recording… " + root.loopSecs.toFixed(1) + " s (max 15)"
-                  : root.loopState === "play" ? "Looping " + root.loopSecs.toFixed(1) + " s take through the mic chain · mic muted"
-                  : root.loopSecs > 0 ? "Take: " + root.loopSecs.toFixed(1) + " s" : "Record a take, then loop it while you tweak"
-            }
           }
 
-          // Mic tab: input meter + mic gain (before the chain).
-          // Speakers tab: master volume (the output the volume keys control).
+          ResponseGraph {
+            anchors.left: loopCol.visible ? loopCol.right : parent.left
+            anchors.leftMargin: loopCol.visible ? Style.space(10) : 0
+            anchors.right: micMeter.visible ? micMeter.left : volKnob.left
+            anchors.rightMargin: micMeter.visible ? Style.space(18) : Style.space(10)
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+          }
+
+          // Input tab: input meter + mic gain (before the chain).
+          // Output tab: master volume (the output the volume keys control).
           // Double-click either knob to mute.
           MicMeter {
             id: micMeter

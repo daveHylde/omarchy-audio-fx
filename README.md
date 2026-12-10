@@ -10,8 +10,18 @@ loop it through the chain while you tweak by ear.
 
 ## Features
 
-- **Two signal chains:** MIC → … → OUT (EasyEffects input) and APPS → … → SPKR
-  (EasyEffects output), read from the loaded presets.
+- **Two signal chains, one tab each:** Input is MIC → … → OUT (EasyEffects
+  input), Output is APPS → … → SPKR (EasyEffects output), read from the loaded
+  presets.
+- **Device picker:** the device name at the top right of each tab is the mic
+  the input chain records from, or the output the output chain plays to.
+  Click it to pick another one. EasyEffects only switches devices on restart,
+  so this restarts it and loads your presets again: about a second of silence
+  on both chains. Unsaved knob changes are dropped.
+- **Response graph:** the footer shows the chain's live spectrum after
+  processing (shaded), with the curve of its active EQ bands and low cut on
+  top (accent line, ±18 dB, dashed 0 dB). Turn an EQ knob and the curve moves;
+  loop a take and you see what the chain does to it.
 - **Pedals:** click to select. Click the dot or right-click to bypass; the
   pedal dims.
 - **Rearrange the chain:** drag a pedal left or right; a bar marks where it
@@ -20,21 +30,22 @@ loop it through the chain while you tweak by ear.
   it (click twice).
 - **Knobs:** drag up/down or scroll. Hold Shift for fine steps. Double-click
   resets to the value it had when the popover opened. Changes apply live.
-- **Chain bypass:** each chain has its own switch, so you can bypass the mic
-  without touching the speakers (or the other way round). Switching it back
+- **Chain bypass:** each chain has its own switch, so you can bypass the input
+  chain without touching the output chain (or the other way round). Switching it back
   restores each block's on/off state, even after a restart. The bar tooltip
   says what's bypassed.
-- **Looper:** **● Rec** records up to 15 s of the raw mic. Stop early and it
-  starts looping right away. **▶ Loop** plays the take through the mic chain
-  to your speakers, so every knob change is heard on the same take.
-- **Mic gain and level meter (Mic tab):** the knob at the bottom right sets
+- **Looper (Input tab):** **● Rec** records up to 15 s of the raw mic. Stop
+  early and it starts looping right away. **▶ Loop** plays the take through
+  the input chain to your speakers, so every knob change is heard on the same
+  take.
+- **Mic gain and level meter (Input tab):** the knob at the bottom right sets
   your microphone's capture level, the input *before* the chain (the device
   EasyEffects records from, not its virtual mic). The meter next to it shows
   the raw mic level: aim for speech peaks in the shaded band (−12 to −6 dB),
   and keep out of the red at the top (clipping). Set the gain first, then
   tune the chain, because the gate, noise reduction and compressor
   thresholds all depend on it.
-- **Master volume (Speakers tab):** the same knob sets the system output
+- **Master volume (Output tab):** the same knob sets the system output
   volume, the one the volume keys and Omarchy's audio panel control (the
   real device behind EasyEffects).
 - Drag or scroll either knob; double-click mutes and unmutes.
@@ -59,7 +70,8 @@ settings. PRs adding more are welcome; see `blockTypes` in `Panel.qml`.
 - Omarchy with the Quickshell-based shell (plugins via `omarchy plugin`)
 - EasyEffects 8 (Qt) running in the background, with a preset loaded for the
   input and/or output
-- PipeWire (`pw-link`, `pw-record`, `pw-play`), `pactl`, `socat` and `jq`
+- PipeWire (`pw-link`, `pw-record`, `pw-play`), `pactl`, `parec`, `socat`,
+  `jq` and `python3` (standard library only)
 - `lsp-plugins-lv2` for the filter, EQ, compressor, de-esser, limiter and most
   other blocks
 - `deepfilternet-ladspa` for the noise removal block used by every mic
@@ -195,6 +207,27 @@ While it loops, the mic is unplugged from the chain, so apps recording from
 "Easy Effects Source" hear the loop instead of you. The take is
 linked straight to your hardware output, skipping the speaker chain, so you
 hear the mic the way others do. Closing the popover stops the loop.
+
+## Graph and device details
+
+The spectrum comes from `fx-spectrum`, a small Python script (no numpy)
+that records the chain's output with `parec` and prints one line of 48 band
+levels about 15 times a second. It runs only while the popover is open and
+uses about 5% of one core. The Input tab reads "Easy Effects Source", and the
+Output tab reads the monitor of EasyEffects' output device. The EQ curve is
+computed in the popover from the knob values; it is a close match to what
+EasyEffects does, not a measurement.
+
+Device switching is `fx-device`:
+
+```
+fx-device <input|output> <pipewire-node-name>
+```
+
+It notes the loaded presets and the global bypass, quits EasyEffects, writes
+the device into `~/.config/easyeffects/db/easyeffectsrc`, starts
+`easyeffects --service-mode -w` again and restores both. A bypassed chain is
+bypassed again afterwards.
 
 ## License
 

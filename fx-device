@@ -1,0 +1,59 @@
+#!/bin/bash
+# fx-device input|output <node-name>: point EasyEffects' mic chain (input) or
+# speaker chain (output) at another device.
+#
+# EasyEffects has no live command for this, so: note the loaded presets and the
+# global bypass, quit it, write the device into its settings, start it again and
+# put the presets and bypass back. Audio drops for about a second.
+set -euo pipefail
+
+pipe=${1:-} dev=${2:-}
+case $pipe in
+  input)  section=StreamInputs  key=inputDevice  use=useDefaultInputDevice ;;
+  output) section=StreamOutputs key=outputDevice use=useDefaultOutputDevice ;;
+  *) echo "usage: fx-device input|output <node-name>" >&2; exit 2 ;;
+esac
+[[ -n $dev ]] || { echo "fx-device: no device given" >&2; exit 2; }
+
+conf=${XDG_CONFIG_HOME:-$HOME/.config}/easyeffects/db/easyeffectsrc
+sock=$XDG_RUNTIME_DIR/EasyEffectsServer
+ask() { printf '%s\n' "$1" | socat -t1 - UNIX-CONNECT:"$sock" 2>/dev/null || true; }
+
+# The settings file can lag behind presets loaded over the socket, so ask.
+in_preset=$(ask get_last_loaded_preset:input)
+out_preset=$(ask get_last_loaded_preset:output)
+bypass=$(easyeffects -b 3 2>/dev/null | head -n1 || true)
+
+if pgrep -x easyeffects >/dev/null; then
+  easyeffects -q >/dev/null 2>&1 || true
+  for _ in $(seq 50); do pgrep -x easyeffects >/dev/null || break; sleep 0.1; done
+  pkill -x easyeffects 2>/dev/null || true
+fi
+
+# EasyEffects writes its settings on quit, so edit them only now.
+mkdir -p "$(dirname "$conf")"
+touch "$conf"
+python3 -I - "$conf" "$section" "$key" "$dev" "$use" <<'PY'
+import sys
+path, section, key, dev, use = sys.argv[1:]
+lines = open(path).read().splitlines()
+head = "[%s]" % section
+if head not in lines:
+    lines += ["", head]
+start = lines.index(head) + 1
+end = start
+while end < len(lines) and not lines[end].startswith("["):
+    end += 1
+body = [l for l in lines[start:end] if not l.startswith((key + "=", use + "="))]
+body = [key + "=" + dev, use + "=false"] + body
+lines[start:end] = body
+open(path, "w").write("\n".join(lines) + "\n")
+PY
+
+setsid -f easyeffects --service-mode -w </dev/null >/dev/null 2>&1
+for _ in $(seq 100); do [[ -n $(ask get_last_loaded_preset:input) ]] && break; sleep 0.1; done
+
+[[ -n $in_preset ]] && ask "load_preset:input:$in_preset" >/dev/null
+[[ -n $out_preset ]] && ask "load_preset:output:$out_preset" >/dev/null
+[[ $bypass == 1 ]] && easyeffects -b 1 >/dev/null 2>&1
+exit 0

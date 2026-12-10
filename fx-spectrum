@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+# fx-spectrum input|output [device]: print a live spectrum of a chain's processed sound,
+# one line of space-separated dBFS values per frame (BANDS log-spaced bands,
+# LO..HI Hz), about 15 lines a second. Runs until killed or the capture ends.
+#   input  -> easyeffects_source (the mic after the chain)
+#   output -> monitor of EasyEffects' output device (speakers after the chain)
+# Pure Python (no numpy), so it is kept small: 32 kHz mono, 2048-point FFT.
+import cmath, math, os, re, signal, struct, subprocess, sys
+
+RATE, N, BANDS, LO, HI, FPS = 32000, 2048, 48, 30.0, 15000.0, 15
+DECAY = 40.0 / FPS  # dB a frame a band may fall: quick rise, gentle fall
+
+
+def output_target():
+    conf = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                        "easyeffects/db/easyeffectsrc")
+    try:
+        text = open(conf).read()
+        m = re.search(r"^\[StreamOutputs\][^\[]*?^outputDevice=(.+)$", text, re.M)
+        if m:
+            return m.group(1).strip() + ".monitor"
+    except OSError:
+        pass
+    # Fall back to the default sink's monitor.
+    return "@DEFAULT_MONITOR@"
+
+
+def main():
+    pipe = sys.argv[1] if len(sys.argv) > 1 else "input"
+    target = sys.argv[2] if len(sys.argv) > 2 else "easyeffects_source" if pipe == "input" else output_target()
+    cap = subprocess.Popen(["parec", "-d", target, "--raw", "--format=s16le", "--rate=%d" % RATE,
+                            "--channels=1", "--latency-msec=20",
+                            "--client-name=Audio FX spectrum", "--stream-name=spectrum"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    # Take the capture down with us when the panel stops this script.
+    signal.signal(signal.SIGTERM, lambda *_: (cap.kill(), sys.exit(0)))
+
+    bits = N.bit_length() - 1
+    rev = [int(format(i, "0%db" % bits)[::-1], 2) for i in range(N)]
+    win = [0.5 - 0.5 * math.cos(2 * math.pi * i / (N - 1)) for i in range(N)]
+    # A full-scale sine reads 0 dB: amplitude * sum(window) / 2 per bin.
+    norm = 2.0 / (sum(win) * 32768.0)
+    tw = [cmath.exp(-2j * math.pi * k / N) for k in range(N // 2)]
+
+    # Each band covers a log-spaced slice of FFT bins (at least one).
+    edges = [LO * (HI / LO) ** (b / BANDS) for b in range(BANDS + 1)]
+    binhz = RATE / N
+    ranges = []
+    for b in range(BANDS):
+        a = int(edges[b] / binhz + 0.5)
+        z = max(a + 1, int(edges[b + 1] / binhz + 0.5))
+        ranges.append((a, z))
+
+    hop = RATE // FPS
+    buf = [0.0] * N
+    shown = [-90.0] * BANDS
+    out = sys.stdout
+    while True:
+        raw = cap.stdout.read(hop * 2)
+        if not raw or len(raw) < 2:
+            break
+        new = struct.unpack("<%dh" % (len(raw) // 2), raw)
+        buf = buf[len(new):] + list(new) if len(new) < N else list(new[-N:])
+
+        a = [complex(buf[rev[i]] * win[rev[i]]) for i in range(N)]
+        size = 2
+        while size <= N:
+            half, step = size // 2, N // size
+            for start in range(0, N, size):
+                for k in range(half):
+                    t = tw[k * step] * a[start + k + half]
+                    u = a[start + k]
+                    a[start + k] = u + t
+                    a[start + k + half] = u - t
+            size *= 2
+
+        mags = [abs(a[i]) for i in range(N // 2)]
+        line = []
+        for b, (lo, hi) in enumerate(ranges):
+            m = max(mags[lo:hi]) * norm
+            db = 20 * math.log10(m) if m > 1e-9 else -90.0
+            shown[b] = max(db, shown[b] - DECAY)
+            line.append("%.0f" % shown[b])
+        try:
+            out.write(" ".join(line) + "\n")
+            out.flush()
+        except BrokenPipeError:
+            break
+    cap.kill()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
