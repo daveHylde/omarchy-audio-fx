@@ -18,11 +18,13 @@ for bin in pw-link pw-record pw-play pactl; do
   command -v "$bin" >/dev/null || { echo "fx-loop: $bin not found (install pipewire / libpulse)" >&2; exit 1; }
 done
 
-dir="${XDG_RUNTIME_DIR:-/tmp}/fx-loop"
+# State lives in the private per-user runtime dir, never in a shared /tmp.
+[[ -n ${XDG_RUNTIME_DIR:-} && -d $XDG_RUNTIME_DIR ]] || { echo "fx-loop: XDG_RUNTIME_DIR is not set" >&2; exit 1; }
+dir="$XDG_RUNTIME_DIR/fx-loop"
 take="$dir/take.raw"
 rate=48000
 fmt=(--raw --rate "$rate" --channels 1 --format s16)
-mkdir -p "$dir"
+mkdir -p -m 700 "$dir" && chmod 700 "$dir"
 
 mic() {
   local d
@@ -49,12 +51,16 @@ mic_port() {
   echo "$p"
 }
 
-alive() { [[ -f $dir/$1.pid ]] && kill -0 -- "-$(cat "$dir/$1.pid")" 2>/dev/null; }
+# The pid file holds a process group id; ignore anything that is not a number.
+pgid() { local p; p=$(cat "$dir/$1.pid" 2>/dev/null) && [[ $p =~ ^[0-9]+$ ]] && echo "$p"; }
+
+alive() { local p; p=$(pgid "$1") && kill -0 -- "-$p" 2>/dev/null; }
 
 kill_role() {
   if [[ -f $dir/$1.pid ]]; then
     # Each role runs in its own session; kill the whole group.
-    kill -- "-$(cat "$dir/$1.pid")" 2>/dev/null || true
+    local p
+    p=$(pgid "$1") && kill -- "-$p" 2>/dev/null || true
     rm -f "$dir/$1.pid"
   fi
 }
