@@ -8,8 +8,8 @@ import qs.Ui
 // https://github.com/daveHylde/omarchy-audio-fx
 // The chain comes from the loaded input preset's plugins_order; values are read
 // and set live over EasyEffects' local socket ($XDG_RUNTIME_DIR/EasyEffectsServer),
-// one socat connection while the panel is open. Changes land in EasyEffects' own
-// state; save them into the preset from the EasyEffects window (right-click the icon).
+// one socat connection while the panel is open. Moving, adding and removing blocks
+// (and "Save to preset") go through fx-chain, which rewrites the preset and reloads it.
 Panel {
   id: root
   moduleName: "davehylde.audio-fx"
@@ -34,8 +34,20 @@ Panel {
     "deepfilternet": { name: "Noise removal", short: "NR", params: [
       { prop: "attenuationLimit", label: "Amount", min: 0, max: 100, step: 1, unit: "dB" },
       { prop: "postFilterBeta", label: "Post", min: 0, max: 0.05, step: 0.001, unit: "" } ] },
-    "rnnoise": { name: "Noise removal", short: "NR", params: [] },
+    "rnnoise": { name: "RNNoise", short: "RNN", params: [] },
     "gate": { name: "Gate", short: "GATE", params: [] },
+    "expander": { name: "Expander", short: "EXP", params: [] },
+    "deesser": { name: "De-esser", short: "DESS", params: [] },
+    "autogain": { name: "Auto gain", short: "AGC", params: [] },
+    "maximizer": { name: "Maximizer", short: "MAX", params: [] },
+    "loudness": { name: "Loudness", short: "LOUD", params: [] },
+    "exciter": { name: "Exciter", short: "EXC", params: [] },
+    "crystalizer": { name: "Crystalizer", short: "CRYS", params: [] },
+    "crossfeed": { name: "Crossfeed", short: "XFD", params: [] },
+    "delay": { name: "Delay", short: "DLY", params: [] },
+    "reverb": { name: "Reverb", short: "VERB", params: [] },
+    "pitch": { name: "Pitch", short: "PITCH", params: [] },
+    "speex": { name: "Speex", short: "SPX", params: [] },
     "compressor": { name: "Compressor", short: "COMP", params: [
       { prop: "threshold", label: "Thresh", min: -60, max: 0, step: 0.1, unit: "dB" },
       { prop: "ratio", label: "Ratio", min: 1, max: 20, step: 0.1, unit: ":1", log: true },
@@ -50,13 +62,21 @@ Panel {
       { prop: "lookahead", label: "Look", min: 0.1, max: 20, step: 0.05, unit: "ms", log: true } ] }
   })
 
+  // A new equalizer starts with three flat bands instead of EasyEffects' 32.
+  readonly property var seeds: ({
+    "equalizer": { "num-bands": 3,
+      "left": { band0: { frequency: 100, gain: 0, q: 0.7 }, band1: { frequency: 1000, gain: 0, q: 0.7 }, band2: { frequency: 8000, gain: 0, q: 0.7 } },
+      "right": { band0: { frequency: 100, gain: 0, q: 0.7 }, band1: { frequency: 1000, gain: 0, q: 0.7 }, band2: { frequency: 8000, gain: 0, q: 0.7 } } }
+  })
+
   readonly property var pipes: ["input", "output"]
   property var presetNames: ({ input: "", output: "" })
   property string error: ""
   // pipe -> [{ pipe, id: "compressor#0", type, inst, bands }]
   property var chains: ({ input: [], output: [] })
+  // Active tab, and the selected pedal per tab so switching back keeps your place.
   property string selPipe: "input"
-  property int selected: 0
+  property var selIdx: ({ input: 0, output: 0 })
   property bool globalBypass: false
   property bool missingSocat: false
   // "input:compressor:0:threshold" -> number, "input:compressor:0:bypass" -> bool
@@ -68,7 +88,7 @@ Panel {
   readonly property var flat: chains.input.concat(chains.output)
   readonly property var block: {
     var c = chains[selPipe] || []
-    return c.length ? c[Math.min(selected, c.length - 1)] : null
+    return c.length ? c[Math.min(selIdx[selPipe] || 0, c.length - 1)] : null
   }
 
   function prefix(b) { return b.pipe + ":" + b.type + ":" + b.inst }
@@ -77,16 +97,23 @@ Panel {
     // Repeater delegates get copies of the chain entries, so match by id.
     var c = chains[b.pipe] || []
     for (var i = 0; i < c.length; i++)
-      if (c[i].id === b.id) { selPipe = b.pipe; selected = i; return }
+      if (c[i].id === b.id) {
+        var s = Object.assign({}, selIdx)
+        s[b.pipe] = i
+        selIdx = s
+        selPipe = b.pipe
+        return
+      }
   }
 
-  // Keyboard: walk input then output pedals as one row.
+  function showTab(pipe) { selPipe = pipe }
+
+  // Keyboard: walk the pedals of the current tab.
   function step(dx) {
-    if (!flat.length) return
-    var i = 0
-    for (var j = 0; block && j < flat.length; j++)
-      if (flat[j].pipe === block.pipe && flat[j].id === block.id) i = j
-    select(flat[(i + dx + flat.length) % flat.length])
+    var c = chains[selPipe] || []
+    if (!c.length) return
+    var i = Math.min(selIdx[selPipe] || 0, c.length - 1)
+    select(c[(i + dx + c.length) % c.length])
   }
 
   // Knobs of a block: [{ key, label, min, max, step, unit, log }]
@@ -183,6 +210,11 @@ Panel {
     presetNames = names
     chains = out
     if (!flat.length && !error) error = "EasyEffects is not running"
+    if (pendingSelect) {
+      var c = chains[pendingSelect.pipe]
+      for (var s = 0; s < c.length; s++) if (c[s].id === pendingSelect.id) select(c[s])
+      pendingSelect = null
+    }
     if (!block && flat.length) select(flat[0])
     refresh()
   }
@@ -197,6 +229,106 @@ Panel {
       for (var k = 0; k < ks.length; k++) get(ks[k].key)
     }
   }
+
+  // ---- Chain editing (fx-chain rewrites the preset and reloads it) ----------
+  property bool busy: false
+  property bool adding: false
+  property string confirmRemove: ""
+  property string savedNote: ""
+  property var pendingSelect: null
+  // While a pedal is dragged: the gap it would drop into, { pipe, gap }.
+  property var dropGap: null
+  readonly property string fxChain: decodeURIComponent(Qt.resolvedUrl("fx-chain").toString().replace(/^file:\/\//, ""))
+
+  // Live values of one pipeline in preset-file form, so a reload keeps them.
+  function presetValues(pipe) {
+    var out = {}
+    for (var key in values) {
+      var p = key.split(":")
+      if (p[0] !== pipe) continue
+      var id = p[1] + "#" + p[2], v = values[key]
+      var o = out[id] || (out[id] = {})
+      var m = /^band(\d+)(\w+)$/.exec(p[3])
+      if (p[1] === "equalizer" && m) {
+        var chans = ["left", "right"]
+        for (var c = 0; c < 2; c++) {
+          var ch = o[chans[c]] || (o[chans[c]] = {})
+          var band = ch["band" + m[1]] || (ch["band" + m[1]] = {})
+          band[m[2].toLowerCase()] = v
+        }
+      } else {
+        o[p[3].replace(/[A-Z]/g, function(s) { return "-" + s.toLowerCase() })] = v
+      }
+    }
+    return out
+  }
+
+  function chainIds(pipe) { return (chains[pipe] || []).map(function(b) { return b.id }) }
+
+  function editChain(pipe, ids, extra, selectId) {
+    if (busy || !presetNames[pipe]) return
+    flushPending()
+    var v = presetValues(pipe)
+    for (var k in extra) v[k] = extra[k]
+    // Forget cached values of blocks that leave, or of a fresh id that reuses an old one.
+    var keep = {}
+    for (var key in values) {
+      var p = key.split(":"), id = p[1] + "#" + p[2]
+      if (p[0] === pipe && (ids.indexOf(id) < 0 || extra[id])) { delete defaults[key]; continue }
+      keep[key] = values[key]
+    }
+    values = keep
+    busy = true
+    adding = false
+    confirmRemove = ""
+    pendingSelect = selectId ? { pipe: pipe, id: selectId } : null
+    chainOp.command = [fxChain, pipe, presetNames[pipe], JSON.stringify(v)].concat(ids)
+    chainOp.running = true
+  }
+
+  function moveBlock(b, to) {
+    var ids = chainIds(b.pipe), from = ids.indexOf(b.id)
+    if (from < 0 || to === from) return
+    ids.splice(from, 1)
+    ids.splice(to, 0, b.id)
+    editChain(b.pipe, ids, {}, b.id)
+  }
+
+  function addBlock(pipe, type) {
+    var ids = chainIds(pipe), n = 0
+    for (var i = 0; i < ids.length; i++) {
+      var idp = ids[i].split("#")
+      if (idp[0] === type) n = Math.max(n, Number(idp[1]) + 1)
+    }
+    var id = type + "#" + n, extra = {}
+    extra[id] = seeds[type] ? JSON.parse(JSON.stringify(seeds[type])) : { bypass: false }
+    editChain(pipe, ids.concat([id]), extra, id)
+  }
+
+  function removeBlock(b) {
+    if (confirmRemove !== b.pipe + b.id) { confirmRemove = b.pipe + b.id; return }
+    var ids = chainIds(b.pipe), i = ids.indexOf(b.id)
+    ids.splice(i, 1)
+    editChain(b.pipe, ids, {}, ids.length ? ids[Math.max(0, i - 1)] : "")
+  }
+
+  // Write the live knob values into the preset file.
+  function savePreset(pipe) {
+    editChain(pipe, chainIds(pipe), {}, block ? block.id : "")
+    savedNote = "Saved to " + presetNames[pipe]
+  }
+
+  Process {
+    id: chainOp
+    stderr: StdioCollector { id: chainErr; waitForEnd: true }
+    onExited: function(code) {
+      root.busy = false
+      if (code !== 0) { root.error = chainErr.text.trim() || "fx-chain failed"; root.savedNote = "" }
+      chainProc.running = true
+    }
+  }
+
+  Timer { interval: 2500; running: root.savedNote !== ""; onTriggered: root.savedNote = "" }
 
   function bypassed(b) { return b ? values[prefix(b) + ":bypass"] === true : false }
   function toggleBypass(b) { set(prefix(b) + ":bypass", !bypassed(b)) }
@@ -282,7 +414,7 @@ Panel {
   }
 
   onOpenedChanged: {
-    if (opened) { defaults = {}; error = ""; sock.running = true }
+    if (opened) { defaults = {}; error = ""; adding = false; confirmRemove = ""; sock.running = true }
     else { flushPending(); sock.running = false; if (loopState !== "idle") loop("stop") }
   }
 
@@ -309,21 +441,32 @@ Panel {
     textFormat: Text.PlainText
   }
 
-  // A pedal in the chain: click selects, the dot (or right-click) bypasses.
+  // A pedal in the chain: click selects, the dot (or right-click) bypasses, drag reorders.
   component Pedal: Rectangle {
     id: pedal
     required property var modelData
+    property int index: 0
+    property int count: 0
+    property real slot: width          // distance between neighbouring pedals
+    property real dragDx: 0
+    property bool dragging: false
+    transform: Translate { x: pedal.dragDx }
     readonly property bool isSelected: root.block !== null && root.block.pipe === modelData.pipe && root.block.id === modelData.id
     readonly property bool off: root.globalBypass || root.bypassed(modelData)
     readonly property var info: root.blockTypes[modelData.type]
 
-    width: Style.space(64)
+    width: Style.space(56)
     height: Style.space(56)
     radius: Style.cornerRadius
     color: isSelected ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.18) : "transparent"
     border.width: isSelected ? 2 : 1
     border.color: isSelected ? root.accent : root.dim
-    opacity: off ? 0.45 : 1
+    opacity: dragging ? 0.8 : off ? 0.45 : 1
+
+    // Gap 0..count the pedal would land in; its own two edges mean "stay".
+    function gap() {
+      return Math.max(0, Math.min(count, Math.round(index + 0.5 + dragDx / slot)))
+    }
 
     Rectangle {
       id: led
@@ -336,7 +479,8 @@ Panel {
     Txt {
       anchors.horizontalCenter: parent.horizontalCenter
       anchors.bottom: parent.bottom; anchors.bottomMargin: Style.space(8)
-      text: pedal.info ? pedal.info.short : pedal.modelData.type.toUpperCase().slice(0, 5)
+      text: (pedal.info ? pedal.info.short : pedal.modelData.type.toUpperCase().slice(0, 5))
+            + (pedal.modelData.inst !== "0" ? " " + (Number(pedal.modelData.inst) + 1) : "")
       font.bold: true
       font.pixelSize: Style.font.caption
     }
@@ -344,12 +488,54 @@ Panel {
     MouseArea {
       anchors.fill: parent
       acceptedButtons: Qt.LeftButton | Qt.RightButton
-      cursorShape: Qt.PointingHandCursor
+      cursorShape: pedal.dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+      preventStealing: true
+      property real startX: 0
+      property bool dragged: false   // a drag's release must not also count as a click
+      onPressed: function(m) { startX = mapToItem(null, m.x, 0).x; dragged = false }
+      onPositionChanged: function(m) {
+        if (!(m.buttons & Qt.LeftButton) || root.busy || pedal.count < 2) return
+        var dx = mapToItem(null, m.x, 0).x - startX
+        if (!pedal.dragging && Math.abs(dx) > Style.space(6)) pedal.dragging = true
+        if (!pedal.dragging) return
+        pedal.dragDx = dx
+        var g = pedal.gap()
+        root.dropGap = (g === pedal.index || g === pedal.index + 1) ? null : { pipe: pedal.modelData.pipe, gap: g }
+      }
+      onReleased: {
+        if (!pedal.dragging) return
+        dragged = true
+        var g = pedal.gap()
+        pedal.dragging = false
+        pedal.dragDx = 0
+        root.dropGap = null
+        if (g !== pedal.index && g !== pedal.index + 1) root.moveBlock(pedal.modelData, g > pedal.index ? g - 1 : g)
+      }
+      onCanceled: { pedal.dragging = false; pedal.dragDx = 0; root.dropGap = null }
       onClicked: function(m) {
+        if (dragged) return
         var onLed = m.y < led.y + led.height + Style.space(6)
         if (m.button === Qt.RightButton || onLed) root.toggleBypass(pedal.modelData)
         else root.select(pedal.modelData)
       }
+    }
+  }
+
+  // The arrow between pedals; turns into an insert marker while dragging.
+  component Arrow: Item {
+    id: arrow
+    property string pipe
+    property int gap
+    readonly property bool marked: root.dropGap !== null && root.dropGap.pipe === pipe && root.dropGap.gap === gap
+    width: arrowText.implicitWidth
+    height: Style.space(56)
+    Txt { id: arrowText; anchors.centerIn: parent; text: "→"; color: root.dim; visible: !arrow.marked }
+    Rectangle {
+      visible: arrow.marked
+      anchors.centerIn: parent
+      width: 3; height: parent.height
+      radius: 1.5
+      color: root.accent
     }
   }
 
@@ -382,7 +568,7 @@ Panel {
     spacing: Style.space(4)
 
     Txt {
-      text: chainCol.label + (root.presetNames[chainCol.pipe] ? "  ·  " + root.presetNames[chainCol.pipe] : "  ·  no preset")
+      text: root.presetNames[chainCol.pipe] ? "Preset  ·  " + root.presetNames[chainCol.pipe] : "No preset loaded"
       color: root.dim
       font.pixelSize: Style.font.caption
     }
@@ -397,15 +583,58 @@ Panel {
         spacing: Style.space(4)
         Txt { text: chainCol.from; color: root.dim; font.pixelSize: Style.font.caption; anchors.verticalCenter: parent.verticalCenter }
         Repeater {
+          id: pedals
           model: root.chains[chainCol.pipe]
           delegate: Row {
+            id: slotRow
             required property var modelData
+            required property int index
             spacing: Style.space(4)
-            Txt { text: "→"; color: root.dim; anchors.verticalCenter: parent.verticalCenter }
-            Pedal { modelData: parent.modelData }
+            z: slotPedal.dragging ? 10 : 0
+            Arrow { pipe: chainCol.pipe; gap: slotRow.index }
+            Pedal {
+              id: slotPedal
+              modelData: slotRow.modelData
+              index: slotRow.index
+              count: pedals.count
+              slot: slotRow.width + chainRow.spacing
+            }
+          }
+        }
+        Arrow { pipe: chainCol.pipe; gap: pedals.count }
+        // Add a block at the end of the chain.
+        Rectangle {
+          width: Style.space(28); height: Style.space(56)
+          radius: Style.cornerRadius
+          color: root.adding ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.18) : "transparent"
+          border.width: 1
+          border.color: root.adding ? root.accent : root.dim
+          visible: !!root.presetNames[chainCol.pipe]
+          opacity: root.busy ? 0.4 : 1
+          Txt { anchors.centerIn: parent; text: "+"; font.bold: true; color: root.adding ? root.accent : root.dim }
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: if (!root.busy) root.adding = !root.adding
           }
         }
         Txt { text: "→  " + chainCol.to; color: root.dim; font.pixelSize: Style.font.caption; anchors.verticalCenter: parent.verticalCenter }
+      }
+    }
+
+    // Block picker for the + tile.
+    Flow {
+      visible: root.adding
+      width: parent.width
+      spacing: Style.space(6)
+      topPadding: Style.space(4)
+      Repeater {
+        model: Object.keys(root.blockTypes)
+        delegate: LoopButton {
+          required property var modelData
+          label: root.blockTypes[modelData].name
+          onClicked: root.addBlock(chainCol.pipe, modelData)
+        }
       }
     }
   }
@@ -512,8 +741,7 @@ Panel {
       onCloseRequested: root.close()
       onMoveRequested: function(dx, dy) {
         if (dx !== 0) root.step(dx)
-        else if (dy !== 0 && root.chains[root.selPipe === "input" ? "output" : "input"].length)
-          root.select(root.chains[root.selPipe === "input" ? "output" : "input"][0])
+        else if (dy !== 0) root.showTab(root.selPipe === "input" ? "output" : "input")
       }
       onActivateRequested: if (root.block) root.toggleBypass(root.block)
 
@@ -571,9 +799,20 @@ Panel {
           color: Commons.Color.urgent
         }
 
-        // Signal chains: MIC → pedals → OUT and APPS → pedals → SPKR
-        ChainRow { pipe: "input"; label: "Mic"; from: "MIC"; to: "OUT" }
-        ChainRow { pipe: "output"; label: "Speakers"; from: "APPS"; to: "SPKR" }
+        // Tabs: one signal chain each. Mic: MIC → pedals → OUT, Speakers: APPS → pedals → SPKR.
+        ButtonGroup {
+          options: [{ value: "input", label: "Mic" }, { value: "output", label: "Speakers" }]
+          value: root.selPipe
+          foreground: root.foreground
+          accent: root.accent
+          fontFamily: root.fontFamily
+          fontSize: Style.font.caption
+          focusable: false
+          onChanged: function(v) { root.showTab(v) }
+        }
+
+        ChainRow { visible: root.selPipe === "input"; pipe: "input"; label: "Mic"; from: "MIC"; to: "OUT" }
+        ChainRow { visible: root.selPipe === "output"; pipe: "output"; label: "Speakers"; from: "APPS"; to: "SPKR" }
 
         PanelSeparator { foreground: root.foreground; visible: root.block !== null }
 
@@ -584,10 +823,26 @@ Panel {
           Txt {
             id: blockTitle
             anchors.left: parent.left
-            text: root.block ? (root.block.pipe === "input" ? "Mic  ›  " : "Speakers  ›  ") + (root.blockTypes[root.block.type] ? root.blockTypes[root.block.type].name : root.block.type) : ""
+            text: root.block ? (root.blockTypes[root.block.type] ? root.blockTypes[root.block.type].name : root.block.type) : ""
             font.bold: true
           }
+          Txt {
+            readonly property bool confirming: root.block !== null && root.confirmRemove === root.block.pipe + root.block.id
+            anchors.right: blockSwitch.left
+            anchors.rightMargin: Style.space(12)
+            anchors.verticalCenter: parent.verticalCenter
+            text: confirming ? "Click again to remove" : "Remove"
+            color: confirming ? Commons.Color.urgent : root.dim
+            font.pixelSize: Style.font.caption
+            opacity: root.busy ? 0.4 : 1
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: if (!root.busy && root.block) root.removeBlock(root.block)
+            }
+          }
           ToggleSwitch {
+            id: blockSwitch
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             checked: root.block ? !root.bypassed(root.block) : false
@@ -614,19 +869,42 @@ Panel {
           font.pixelSize: Style.font.caption
         }
 
-        Txt {
+        Item {
           width: parent.width
-          wrapMode: Text.WordWrap
-          elide: Text.ElideNone
-          text: "Drag or scroll a knob (Shift: fine), double-click resets. Dot or right-click bypasses. Save to the preset in EasyEffects."
-          color: root.dim
-          font.pixelSize: Style.font.caption
+          height: hint.implicitHeight
+          Txt {
+            id: hint
+            anchors.left: parent.left
+            anchors.right: saveLink.left
+            anchors.rightMargin: Style.space(12)
+            wrapMode: Text.WordWrap
+            elide: Text.ElideNone
+            text: root.busy ? "Updating chain…"
+                : "Drag or scroll a knob (Shift: fine), double-click resets. Dot or right-click bypasses. Drag a pedal to move it, + adds one."
+            color: root.dim
+            font.pixelSize: Style.font.caption
+          }
+          Txt {
+            id: saveLink
+            anchors.right: parent.right
+            anchors.top: parent.top
+            text: root.savedNote || "Save to preset"
+            color: root.savedNote ? root.accent : root.dim
+            font.pixelSize: Style.font.caption
+            visible: !!root.presetNames[root.selPipe]
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: if (!root.busy) root.savePreset(root.selPipe)
+            }
+          }
         }
 
-        PanelSeparator { foreground: root.foreground }
+        PanelSeparator { foreground: root.foreground; visible: root.selPipe === "input" }
 
-        // Looper: record a take, hear it looped through the mic chain while you tweak.
+        // Looper (Mic tab): record a take, hear it looped through the mic chain while you tweak.
         Row {
+          visible: root.selPipe === "input"
           width: parent.width
           spacing: Style.space(8)
           LoopButton {

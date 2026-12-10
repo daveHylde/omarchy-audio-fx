@@ -14,6 +14,10 @@ loop it through the chain while you tweak by ear.
   (EasyEffects output), read from the loaded presets.
 - **Pedals:** click to select. Click the dot or right-click to bypass; the
   pedal dims.
+- **Rearrange the chain:** drag a pedal left or right; a bar marks where it
+  will land. **+** at the end of the chain adds a block (gate, de-esser,
+  reverb, a second EQ, …). **Remove** next to the block's switch deletes it
+  (click twice).
 - **Knobs:** drag up/down or scroll. Hold Shift for fine steps. Double-click
   resets to the value it had when the popover opened. Changes apply live.
 - **Bypass all:** one switch turns off EasyEffects' processing entirely. The
@@ -42,10 +46,10 @@ settings. PRs adding more are welcome; see `blockTypes` in `Panel.qml`.
 - Omarchy with the Quickshell-based shell (plugins via `omarchy plugin`)
 - EasyEffects 8 (Qt) running in the background, with a preset loaded for the
   input and/or output
-- PipeWire (`pw-link`, `pw-record`, `pw-play`), `pactl`, and `socat`
+- PipeWire (`pw-link`, `pw-record`, `pw-play`), `pactl`, `socat` and `jq`
 
 ```sh
-sudo pacman -S easyeffects lsp-plugins-lv2 socat
+sudo pacman -S easyeffects lsp-plugins-lv2 socat jq
 ```
 
 Start EasyEffects hidden at login, e.g. in your Hyprland autostart:
@@ -69,9 +73,21 @@ The widget lands in the right side of the bar. Update with
 - `output/Listen.json`: a flat 3-band EQ and a limiter, as a starting point
 
 Copy them to `~/.local/share/easyeffects/{input,output}/` and load them with
-`easyeffects -l Voice` / `easyeffects -l Listen`. Knob changes are live but
-not written to the preset file; use **Presets → Save** in EasyEffects to keep
-them.
+`easyeffects -l Voice` / `easyeffects -l Listen`. Knob changes are live;
+**Save to preset** writes them into the preset file.
+
+## Chain editing details
+
+EasyEffects' socket can't reorder, add or remove blocks, so `fx-chain` (next
+to `Panel.qml`) rewrites the loaded preset and loads it again. Before it does,
+the popover's live knob values are merged in, so nothing you tweaked is lost.
+Settings changed only in the EasyEffects window and not saved there are reset
+by the reload. A symlinked preset (e.g. from dotfiles) stays a symlink.
+
+```
+fx-chain <input|output> <preset> '<values-json>' [block-id...]
+fx-chain input Voice '{}' gate#0 filter#0 equalizer#0 limiter#0
+```
 
 ## Looper details
 

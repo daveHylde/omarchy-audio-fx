@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# fx-chain: rewrite an EasyEffects preset's chain and load it again.
+#
+#   fx-chain <input|output> <preset> <values-json> [block-id...]
+#
+# The block ids become the new chain, in order ("gate#0 equalizer#0 limiter#0").
+# Blocks left out are removed from the preset; new ids start from <values-json>
+# or EasyEffects' defaults. <values-json> is merged into the preset first
+# ({"compressor#0": {"threshold": -20}}), so live tweaks are kept, and
+# passing the current chain unchanged just saves those tweaks.
+#
+# EasyEffects has no socket command to reorder, add or remove blocks, so the
+# preset file is rewritten and loaded again.
+#
+# Part of the Audio FX omarchy plugin: https://github.com/daveHylde/omarchy-audio-fx
+set -eu
+
+command -v jq >/dev/null || { echo "fx-chain: jq not found" >&2; exit 1; }
+command -v socat >/dev/null || { echo "fx-chain: socat not found" >&2; exit 1; }
+[[ $# -ge 3 ]] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+
+pipe=$1 preset=$2 values=$3
+shift 3
+[[ $pipe == input || $pipe == output ]] || { echo "fx-chain: pipe must be input or output" >&2; exit 2; }
+file="$HOME/.local/share/easyeffects/$pipe/$preset.json"
+[[ -f $file ]] || { echo "fx-chain: no preset $file" >&2; exit 1; }
+
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+jq --indent 4 --arg p "$pipe" --argjson v "$values" '
+  .[$p] = (.[$p] * $v)
+  | .[$p].plugins_order = $ARGS.positional
+  | .[$p] |= with_entries(select((.key | contains("#") | not) or (.key | IN($ARGS.positional[]))))
+' --args "$@" <"$file" >"$tmp"
+# Write in place so a symlinked preset (e.g. from dotfiles) stays a symlink.
+cat "$tmp" >"$file"
+
+printf 'load_preset:%s:%s\n' "$pipe" "$preset" |
+  socat -t1 - UNIX-CONNECT:"${XDG_RUNTIME_DIR:-/run/user/$UID}/EasyEffectsServer" >/dev/null
