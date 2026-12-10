@@ -12,8 +12,8 @@ import qs.Ui
 // state; save them into the preset from the EasyEffects window (right-click the icon).
 Panel {
   id: root
-  moduleName: "david.fx"
-  ipcTarget: "david.fx"
+  moduleName: "davehylde.audio-fx"
+  ipcTarget: "davehylde.audio-fx"
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color background: bar ? bar.background : Commons.Color.background
