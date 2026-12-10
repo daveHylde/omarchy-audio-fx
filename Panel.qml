@@ -895,19 +895,34 @@ Panel {
             text: root.block ? (root.blockTypes[root.block.type] ? root.blockTypes[root.block.type].name : root.block.type) : ""
             font.bold: true
           }
-          Txt {
+          // Trash: first click arms it (turns red), second click removes the block.
+          Row {
             readonly property bool confirming: root.block !== null && root.confirmRemove === root.block.pipe + root.block.id
             anchors.right: blockSwitch.left
-            anchors.rightMargin: Style.space(12)
+            anchors.rightMargin: Style.space(14)
             anchors.verticalCenter: parent.verticalCenter
-            text: confirming ? "Click again to remove" : "Remove"
-            color: confirming ? Commons.Color.urgent : root.dim
-            font.pixelSize: Style.font.caption
+            spacing: Style.space(6)
             opacity: root.busy ? 0.4 : 1
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: if (!root.busy && root.block) root.removeBlock(root.block)
+            Txt {
+              visible: parent.confirming
+              anchors.verticalCenter: parent.verticalCenter
+              text: "Remove?"
+              color: Commons.Color.urgent
+              font.pixelSize: Style.font.caption
+              font.bold: true
+            }
+            Txt {
+              anchors.verticalCenter: parent.verticalCenter
+              text: "\uf1f8"
+              color: parent.confirming || trashArea.containsMouse ? Commons.Color.urgent : root.dim
+              MouseArea {
+                id: trashArea
+                anchors.fill: parent
+                anchors.margins: -Style.space(4)
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: if (!root.busy && root.block) root.removeBlock(root.block)
+              }
             }
           }
           ToggleSwitch {

@@ -16,8 +16,8 @@ loop it through the chain while you tweak by ear.
   pedal dims.
 - **Rearrange the chain:** drag a pedal left or right; a bar marks where it
   will land. **+** at the end of the chain adds a block (gate, de-esser,
-  reverb, a second EQ, …). **Remove** next to the block's switch deletes it
-  (click twice).
+  reverb, a second EQ, …). The trash icon next to the block's switch deletes
+  it (click twice).
 - **Knobs:** drag up/down or scroll. Hold Shift for fine steps. Double-click
   resets to the value it had when the popover opened. Changes apply live.
 - **Chain bypass:** each chain has its own switch, so you can bypass the mic
