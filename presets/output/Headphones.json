@@ -1,0 +1,117 @@
+{
+    "output": {
+        "blocklist": [],
+        "plugins_order": [
+            "equalizer#0",
+            "crossfeed#0",
+            "loudness#0",
+            "limiter#0"
+        ],
+        "equalizer#0": {
+            "bypass": false,
+            "input-gain": 0.0,
+            "output-gain": 0.0,
+            "mode": "IIR",
+            "split-channels": false,
+            "num-bands": 3,
+            "left": {
+                "band0": {
+                    "type": "Lo-shelf",
+                    "mode": "RLC (BT)",
+                    "slope": "x1",
+                    "solo": false,
+                    "mute": false,
+                    "gain": 0.0,
+                    "frequency": 105.0,
+                    "q": 0.7
+                },
+                "band1": {
+                    "type": "Bell",
+                    "mode": "RLC (BT)",
+                    "slope": "x1",
+                    "solo": false,
+                    "mute": false,
+                    "gain": 0.0,
+                    "frequency": 3000.0,
+                    "q": 1.0
+                },
+                "band2": {
+                    "type": "Hi-shelf",
+                    "mode": "RLC (BT)",
+                    "slope": "x1",
+                    "solo": false,
+                    "mute": false,
+                    "gain": 0.0,
+                    "frequency": 10000.0,
+                    "q": 0.7
+                }
+            },
+            "right": {
+                "band0": {
+                    "type": "Lo-shelf",
+                    "mode": "RLC (BT)",
+                    "slope": "x1",
+                    "solo": false,
+                    "mute": false,
+                    "gain": 0.0,
+                    "frequency": 105.0,
+                    "q": 0.7
+                },
+                "band1": {
+                    "type": "Bell",
+                    "mode": "RLC (BT)",
+                    "slope": "x1",
+                    "solo": false,
+                    "mute": false,
+                    "gain": 0.0,
+                    "frequency": 3000.0,
+                    "q": 1.0
+                },
+                "band2": {
+                    "type": "Hi-shelf",
+                    "mode": "RLC (BT)",
+                    "slope": "x1",
+                    "solo": false,
+                    "mute": false,
+                    "gain": 0.0,
+                    "frequency": 10000.0,
+                    "q": 0.7
+                }
+            }
+        },
+        "crossfeed#0": {
+            "bypass": false,
+            "input-gain": 0.0,
+            "output-gain": 0.0,
+            "fcut": 700,
+            "feed": 4.5
+        },
+        "loudness#0": {
+            "bypass": true,
+            "input-gain": 0.0,
+            "output-gain": 0.0,
+            "mode": "IIR",
+            "std": "ISO226-2023",
+            "fft": "4096",
+            "volume": -10.0,
+            "clipping": false,
+            "clipping-range": 6.0
+        },
+        "limiter#0": {
+            "bypass": false,
+            "input-gain": 0.0,
+            "output-gain": 0.0,
+            "mode": "Herm Thin",
+            "oversampling": "True Peak/24 bit",
+            "dithering": "None",
+            "sidechain-type": "Internal",
+            "sidechain-preamp": 0.0,
+            "threshold": -1.0,
+            "lookahead": 5.0,
+            "attack": 5.0,
+            "release": 20.0,
+            "gain-boost": false,
+            "stereo-link": 100.0
+        }
+    }
+}

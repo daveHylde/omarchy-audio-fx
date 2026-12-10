@@ -39,17 +39,60 @@ Panel {
       { prop: "attenuationLimit", label: "Amount", min: 0, max: 100, step: 1, unit: "dB" },
       { prop: "postFilterBeta", label: "Post", min: 0, max: 0.05, step: 0.001, unit: "" } ] },
     "rnnoise": { name: "RNNoise", short: "RNN", params: [] },
-    "gate": { name: "Gate", short: "GATE", params: [] },
-    "expander": { name: "Expander", short: "EXP", params: [] },
-    "deesser": { name: "De-esser", short: "DESS", params: [] },
-    "autogain": { name: "Auto gain", short: "AGC", params: [] },
-    "maximizer": { name: "Maximizer", short: "MAX", params: [] },
-    "loudness": { name: "Loudness", short: "LOUD", params: [] },
-    "exciter": { name: "Exciter", short: "EXC", params: [] },
+    "gate": { name: "Gate", short: "GATE", params: [
+      { prop: "curveThreshold", label: "Thresh", min: -60, max: 0, step: 0.5, unit: "dB" },
+      { prop: "reduction", label: "Range", min: -60, max: 0, step: 0.5, unit: "dB" },
+      { prop: "attack", label: "Attack", min: 0.1, max: 100, step: 0.1, unit: "ms", log: true },
+      { prop: "hold", label: "Hold", min: 0, max: 500, step: 1, unit: "ms" },
+      { prop: "release", label: "Release", min: 5, max: 1000, step: 1, unit: "ms", log: true } ] },
+    "expander": { name: "Expander", short: "EXP", params: [
+      { prop: "threshold", label: "Thresh", min: -60, max: 0, step: 0.5, unit: "dB" },
+      { prop: "ratio", label: "Ratio", min: 1, max: 10, step: 0.1, unit: ":1" },
+      { prop: "knee", label: "Knee", min: -24, max: 0, step: 0.5, unit: "dB" },
+      { prop: "attack", label: "Attack", min: 0.1, max: 100, step: 0.1, unit: "ms", log: true },
+      { prop: "release", label: "Release", min: 5, max: 1000, step: 1, unit: "ms", log: true } ] },
+    "deesser": { name: "De-esser", short: "DESS", params: [
+      { prop: "threshold", label: "Thresh", min: -60, max: 0, step: 0.5, unit: "dB" },
+      { prop: "ratio", label: "Ratio", min: 1, max: 20, step: 0.1, unit: ":1" },
+      { prop: "f1Freq", label: "Split", min: 2000, max: 12000, step: 10, unit: "Hz", log: true },
+      { prop: "f2Freq", label: "Peak", min: 2000, max: 12000, step: 10, unit: "Hz", log: true },
+      { prop: "f2Level", label: "Peak dB", min: -24, max: 24, step: 0.5, unit: "dB" },
+      { prop: "makeup", label: "Makeup", min: 0, max: 12, step: 0.1, unit: "dB" } ] },
+    "autogain": { name: "Auto gain", short: "AGC", params: [
+      { prop: "target", label: "Target", min: -40, max: -6, step: 0.5, unit: "LUFS" } ] },
+    "maximizer": { name: "Maximizer", short: "MAX", params: [
+      { prop: "threshold", label: "Thresh", min: -30, max: 0, step: 0.1, unit: "dB" },
+      { prop: "release", label: "Release", min: 1, max: 100, step: 0.5, unit: "ms", log: true } ] },
+    "loudness": { name: "Loudness", short: "LOUD", params: [
+      { prop: "volume", label: "Volume", min: -60, max: 7, step: 0.5, unit: "dB" } ] },
+    "exciter": { name: "Exciter", short: "EXC", params: [
+      { prop: "amount", label: "Amount", min: -30, max: 20, step: 0.1, unit: "dB" },
+      { prop: "harmonics", label: "Harm", min: 0.1, max: 10, step: 0.1, unit: "" },
+      { prop: "scope", label: "Freq", min: 2000, max: 12000, step: 10, unit: "Hz", log: true },
+      { prop: "blend", label: "Blend", min: -10, max: 10, step: 0.1, unit: "" } ] },
+    "bass_enhancer": { name: "Bass enhancer", short: "BASS", params: [
+      { prop: "amount", label: "Amount", min: -30, max: 20, step: 0.1, unit: "dB" },
+      { prop: "harmonics", label: "Harm", min: 0.1, max: 10, step: 0.1, unit: "" },
+      { prop: "scope", label: "Freq", min: 10, max: 250, step: 1, unit: "Hz", log: true },
+      { prop: "blend", label: "Blend", min: -10, max: 10, step: 0.1, unit: "" } ] },
     "crystalizer": { name: "Crystalizer", short: "CRYS", params: [] },
-    "crossfeed": { name: "Crossfeed", short: "XFD", params: [] },
-    "delay": { name: "Delay", short: "DLY", params: [] },
-    "reverb": { name: "Reverb", short: "VERB", params: [] },
+    "crossfeed": { name: "Crossfeed", short: "XFD", params: [
+      { prop: "fcut", label: "Cutoff", min: 300, max: 2000, step: 1, unit: "Hz", log: true },
+      { prop: "feed", label: "Feed", min: 1, max: 15, step: 0.1, unit: "dB" } ] },
+    "stereo_tools": { name: "Stereo tools", short: "ST", params: [
+      { prop: "stereoBase", label: "Width", min: -1, max: 1, step: 0.01, unit: "" },
+      { prop: "delay", label: "Delay", min: -20, max: 20, step: 0.1, unit: "ms" },
+      { prop: "balanceOut", label: "Balance", min: -1, max: 1, step: 0.01, unit: "" } ] },
+    "delay": { name: "Delay", short: "DLY", params: [
+      { prop: "timeL", label: "Left", min: 0, max: 50, step: 0.1, unit: "ms" },
+      { prop: "timeR", label: "Right", min: 0, max: 50, step: 0.1, unit: "ms" } ] },
+    "reverb": { name: "Reverb", short: "VERB", params: [
+      { prop: "amount", label: "Wet", min: -60, max: 6, step: 0.5, unit: "dB" },
+      { prop: "dry", label: "Dry", min: -60, max: 6, step: 0.5, unit: "dB" },
+      { prop: "decayTime", label: "Decay", min: 0.4, max: 15, step: 0.05, unit: "s", log: true },
+      { prop: "predelay", label: "Predelay", min: 0, max: 200, step: 1, unit: "ms" },
+      { prop: "hfDamp", label: "Damp", min: 2000, max: 20000, step: 10, unit: "Hz", log: true },
+      { prop: "bassCut", label: "Bass cut", min: 20, max: 1000, step: 1, unit: "Hz", log: true } ] },
     "pitch": { name: "Pitch", short: "PITCH", params: [] },
     "speex": { name: "Speex", short: "SPX", params: [] },
     "compressor": { name: "Compressor", short: "COMP", params: [
@@ -162,6 +205,44 @@ Panel {
     send("global_bypass:" + (on ? 1 : 0))
   }
 
+  // ---- Presets: list per pipeline, switch with load_preset --------------------
+  property var presetList: ({ input: [], output: [] })
+  property string choosingPreset: ""      // pipe whose preset picker is open
+  property var dirty: ({})                 // pipe -> knobs changed since load/save
+
+  function loadPreset(pipe, name) {
+    choosingPreset = ""
+    if (busy || name === presetNames[pipe]) return
+    flushPending()
+    var keep = {}
+    for (var key in values) if (key.indexOf(pipe + ":") !== 0) keep[key] = values[key]
+    values = keep
+    for (var d in defaults) if (d.indexOf(pipe + ":") === 0) delete defaults[d]
+    var dd = Object.assign({}, dirty); dd[pipe] = false; dirty = dd
+    pendingSelect = null
+    var sel = Object.assign({}, selIdx); sel[pipe] = 0; selIdx = sel
+    send("load_preset:" + pipe + ":" + name)
+    reloadSoon.restart()
+  }
+
+  Timer { id: reloadSoon; interval: 500; onTriggered: chainProc.running = true }
+
+  Process {
+    id: presetListProc
+    command: ["sh", "-c", "for t in input output; do echo \"@@$t\"; for f in \"$HOME/.local/share/easyeffects/$t\"/*.json; do [ -e \"$f\" ] && basename \"$f\" .json; done; done"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var out = { input: [], output: [] }, cur = ""
+        text.split("\n").forEach(function(l) {
+          if (l.indexOf("@@") === 0) cur = l.slice(2)
+          else if (l && out[cur]) out[cur].push(l)
+        })
+        root.presetList = out
+      }
+    }
+  }
+
   // ---- Chain bypass: every block of one pipeline off, then back as it was ----
   // EasyEffects' own global bypass covers mic and speakers at once, so a chain
   // bypass turns off each block instead. The blocks' previous on/off states are
@@ -205,6 +286,8 @@ Panel {
   }
 
   function set(key, value) {
+    var pipe = key.split(":")[0]
+    if (!dirty[pipe]) { var dd = Object.assign({}, dirty); dd[pipe] = true; dirty = dd }
     var v = values
     v[key] = value
     values = Object.assign({}, v)
@@ -361,6 +444,7 @@ Panel {
   // Write the live knob values into the preset file.
   function savePreset(pipe) {
     editChain(pipe, chainIds(pipe), {}, block ? block.id : "")
+    var dd = Object.assign({}, dirty); dd[pipe] = false; dirty = dd
     savedNote = "Saved to " + presetNames[pipe]
   }
 
@@ -460,7 +544,7 @@ Panel {
   }
 
   onOpenedChanged: {
-    if (opened) { defaults = {}; error = ""; adding = false; confirmRemove = ""; sock.running = true }
+    if (opened) { defaults = {}; error = ""; adding = false; confirmRemove = ""; choosingPreset = ""; presetListProc.running = true; sock.running = true }
     else { flushPending(); sock.running = false; if (loopState !== "idle") loop("stop") }
   }
 
@@ -621,9 +705,17 @@ Panel {
       Txt {
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
-        text: root.presetNames[chainCol.pipe] ? "Preset  ·  " + root.presetNames[chainCol.pipe] : "No preset loaded"
-        color: root.dim
+        text: (root.presetNames[chainCol.pipe] ? "Preset  ·  " + root.presetNames[chainCol.pipe] : "No preset loaded")
+            + (root.dirty[chainCol.pipe] ? "  •" : "") + "  ▾"
+        color: root.choosingPreset === chainCol.pipe || presetArea.containsMouse ? root.foreground : root.dim
         font.pixelSize: Style.font.caption
+        MouseArea {
+          id: presetArea
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: { root.adding = false; root.choosingPreset = root.choosingPreset === chainCol.pipe ? "" : chainCol.pipe }
+        }
       }
       Txt {
         anchors.right: chainSwitch.left
@@ -645,6 +737,32 @@ Panel {
         onToggled: root.setChainBypass(chainCol.pipe, !parent.off)
       }
     }
+    // Preset picker (click the preset name).
+    Column {
+      visible: root.choosingPreset === chainCol.pipe
+      width: parent.width
+      spacing: Style.space(4)
+      Flow {
+        width: parent.width
+        spacing: Style.space(6)
+        Repeater {
+          model: root.presetList[chainCol.pipe] || []
+          delegate: LoopButton {
+            required property var modelData
+            label: modelData
+            active: modelData === root.presetNames[chainCol.pipe]
+            onClicked: root.loadPreset(chainCol.pipe, modelData)
+          }
+        }
+      }
+      Txt {
+        visible: !!root.dirty[chainCol.pipe]
+        text: "Unsaved knob changes (•) are dropped when you switch. Save to preset first to keep them."
+        color: root.dim
+        font.pixelSize: Style.font.caption
+      }
+    }
+
     Flickable {
       width: parent.width
       height: chainRow.height
@@ -688,7 +806,7 @@ Panel {
           MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: if (!root.busy) root.adding = !root.adding
+            onClicked: if (!root.busy) { root.choosingPreset = ""; root.adding = !root.adding }
           }
         }
         Txt { text: "→  " + chainCol.to; color: root.dim; font.pixelSize: Style.font.caption; anchors.verticalCenter: parent.verticalCenter }
