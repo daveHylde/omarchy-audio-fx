@@ -1006,20 +1006,20 @@ Panel {
         Item {
           visible: root.block !== null
           width: parent.width
-          height: blockTitle.implicitHeight
+          height: Math.max(blockTitle.implicitHeight, blockSwitch.implicitHeight)
           Txt {
             id: blockTitle
             anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
             text: root.block ? (root.blockTypes[root.block.type] ? root.blockTypes[root.block.type].name : root.block.type) : ""
             font.bold: true
           }
           // Trash: first click arms it (turns red), second click removes the block.
           Row {
             readonly property bool confirming: root.block !== null && root.confirmRemove === root.block.pipe + root.block.id
-            anchors.right: blockSwitch.left
-            anchors.rightMargin: Style.space(14)
+            anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(6)
+            spacing: Style.space(8)
             opacity: root.busy ? 0.4 : 1
             Txt {
               visible: parent.confirming
@@ -1032,6 +1032,7 @@ Panel {
             Txt {
               anchors.verticalCenter: parent.verticalCenter
               text: "\uf1f8"
+              font.pixelSize: Style.font.caption * 1.9
               color: parent.confirming || trashArea.containsMouse ? Commons.Color.urgent : root.dim
               MouseArea {
                 id: trashArea
@@ -1045,7 +1046,8 @@ Panel {
           }
           ToggleSwitch {
             id: blockSwitch
-            anchors.right: parent.right
+            anchors.left: blockTitle.right
+            anchors.leftMargin: Style.space(12)
             anchors.verticalCenter: parent.verticalCenter
             checked: root.block ? !root.bypassed(root.block) : false
             foreground: root.foreground
