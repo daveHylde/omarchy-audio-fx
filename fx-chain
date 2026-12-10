@@ -10,7 +10,8 @@
 # passing the current chain unchanged just saves those tweaks.
 #
 # EasyEffects has no socket command to reorder, add or remove blocks, so the
-# preset file is rewritten and loaded again.
+# preset file is rewritten (atomically: built aside, then renamed over the old
+# one) and loaded again. A symlinked preset is written through to its target.
 #
 # Part of the Signal Chain omarchy plugin: https://github.com/daveHylde/omarchy-audio-fx
 set -eu
@@ -25,15 +26,31 @@ shift 3
 file="$HOME/.local/share/easyeffects/$pipe/$preset.json"
 [[ -f $file ]] || { echo "fx-chain: no preset $file" >&2; exit 1; }
 
-tmp=$(mktemp)
+# A symlinked preset (e.g. from dotfiles) is saved into the file it points to,
+# so the link stays a link and its target gets the same protection.
+target=$(realpath -e -- "$file")
+[[ -f $target && -w $target ]] || { echo "fx-chain: $target is not a writable file" >&2; exit 1; }
+
+# One save at a time. (A lock on the preset itself would not survive the rename.)
+exec 9>"${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}/fx-chain.lock"
+flock -w 10 9 || { echo "fx-chain: preset is busy" >&2; exit 1; }
+
+# Build the new preset next to the target (same filesystem, so the final rename
+# is atomic), check it, flush it to disk, then swap it in. Until the rename the
+# existing preset is untouched; any failure leaves it as it was.
+tmp=$(mktemp "$(dirname -- "$target")/.$(basename -- "$target").XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 jq --indent 4 --arg p "$pipe" --argjson v "$values" '
   .[$p] = (.[$p] * $v)
   | .[$p].plugins_order = $ARGS.positional
   | .[$p] |= with_entries(select((.key | contains("#") | not) or (.key | IN($ARGS.positional[]))))
-' --args "$@" <"$file" >"$tmp"
-# Write in place so a symlinked preset (e.g. from dotfiles) stays a symlink.
-cat "$tmp" >"$file"
+' --args "$@" <"$target" >"$tmp"
+jq -e --arg p "$pipe" '.[$p].plugins_order | type == "array"' "$tmp" >/dev/null ||
+  { echo "fx-chain: new preset failed validation; $target unchanged" >&2; exit 1; }
+chmod --reference="$target" -- "$tmp"
+sync -- "$tmp"
+mv -f -- "$tmp" "$target"
+sync -f -- "$target" 2>/dev/null || true
 
 printf 'load_preset:%s:%s\n' "$pipe" "$preset" |
   socat -t1 - UNIX-CONNECT:"${XDG_RUNTIME_DIR:-/run/user/$UID}/EasyEffectsServer" >/dev/null
