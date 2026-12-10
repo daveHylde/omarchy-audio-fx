@@ -14,6 +14,9 @@ Panel {
   id: root
   moduleName: "davehylde.audio-fx"
   ipcTarget: "davehylde.audio-fx"
+  // The bar sizes widgets from their implicit size; without this the slot is 0 wide.
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color background: bar ? bar.background : Commons.Color.background
