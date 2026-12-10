@@ -4,6 +4,8 @@
         "plugins_order": [
             "filter#0",
             "deepfilternet#0",
+            "expander#0",
+            "equalizer#0",
             "compressor#0",
             "limiter#0"
         ],
@@ -14,8 +16,8 @@
             "type": "High-pass",
             "mode": "RLC (BT)",
             "equal-mode": "IIR",
-            "slope": "x2",
-            "frequency": 80.0,
+            "slope": "x3",
+            "frequency": 110.0,
             "quality": 0.707,
             "gain": 0.0,
             "balance": 0.0
@@ -24,24 +26,69 @@
             "bypass": false,
             "input-gain": 0.0,
             "output-gain": 0.0,
-            "attenuation-limit": 20.0,
+            "attenuation-limit": 70.0,
             "min-processing-threshold": -15.0,
             "max-erb-processing-threshold": 35.0,
             "max-df-processing-threshold": 20.0,
             "min-processing-buffer": 0,
             "post-filter-beta": 0.0
         },
+        "expander#0": {
+            "bypass": false,
+            "input-gain": 0.0,
+            "output-gain": 0.0,
+            "mode": "Downward",
+            "threshold": -56.0,
+            "ratio": 3.0,
+            "knee": -6.0,
+            "attack": 3.0,
+            "release": 150.0,
+            "hold": 10.0,
+            "release-threshold": -80.01
+        },
+        "equalizer#0": {
+            "bypass": false,
+            "input-gain": 0.0,
+            "output-gain": 0.0,
+            "mode": "IIR",
+            "split-channels": false,
+            "num-bands": 1,
+            "left": {
+                "band0": {
+                    "type": "Bell",
+                    "mode": "RLC (BT)",
+                    "slope": "x1",
+                    "solo": false,
+                    "mute": false,
+                    "gain": 1.5,
+                    "frequency": 3500.0,
+                    "q": 1.0
+                }
+            },
+            "right": {
+                "band0": {
+                    "type": "Bell",
+                    "mode": "RLC (BT)",
+                    "slope": "x1",
+                    "solo": false,
+                    "mute": false,
+                    "gain": 1.5,
+                    "frequency": 3500.0,
+                    "q": 1.0
+                }
+            }
+        },
         "compressor#0": {
             "bypass": false,
             "input-gain": 0.0,
             "output-gain": 0.0,
             "mode": "Downward",
-            "threshold": -28.0,
-            "ratio": 2.0,
-            "attack": 20.0,
-            "release": 200.0,
+            "threshold": -32.0,
+            "ratio": 2.5,
+            "attack": 15.0,
+            "release": 150.0,
             "knee": -6.0,
-            "makeup": 5.0,
+            "makeup": 14.0,
             "sidechain": {
                 "type": "Feed-forward",
                 "mode": "RMS",
@@ -61,7 +108,7 @@
             "dithering": "None",
             "sidechain-type": "Internal",
             "sidechain-preamp": 0.0,
-            "threshold": -3.0,
+            "threshold": -2.0,
             "lookahead": 5.0,
             "attack": 5.0,
             "release": 20.0,

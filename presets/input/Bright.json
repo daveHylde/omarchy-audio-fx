@@ -6,6 +6,7 @@
             "deepfilternet#0",
             "equalizer#0",
             "compressor#0",
+            "exciter#0",
             "deesser#0",
             "limiter#0"
         ],
@@ -17,7 +18,7 @@
             "mode": "RLC (BT)",
             "equal-mode": "IIR",
             "slope": "x3",
-            "frequency": 80.0,
+            "frequency": 100.0,
             "quality": 0.707,
             "gain": 0.0,
             "balance": 0.0
@@ -26,7 +27,7 @@
             "bypass": false,
             "input-gain": 0.0,
             "output-gain": 0.0,
-            "attenuation-limit": 40.0,
+            "attenuation-limit": 30.0,
             "min-processing-threshold": -15.0,
             "max-erb-processing-threshold": 35.0,
             "max-df-processing-threshold": 20.0,
@@ -48,7 +49,7 @@
                     "solo": false,
                     "mute": false,
                     "gain": -3.0,
-                    "frequency": 180.0,
+                    "frequency": 200.0,
                     "q": 0.8
                 },
                 "band1": {
@@ -67,8 +68,8 @@
                     "slope": "x1",
                     "solo": false,
                     "mute": false,
-                    "gain": 2.0,
-                    "frequency": 4000.0,
+                    "gain": 2.5,
+                    "frequency": 5000.0,
                     "q": 1.0
                 },
                 "band3": {
@@ -77,8 +78,8 @@
                     "slope": "x1",
                     "solo": false,
                     "mute": false,
-                    "gain": 2.5,
-                    "frequency": 11000.0,
+                    "gain": 4.0,
+                    "frequency": 12000.0,
                     "q": 0.7
                 }
             },
@@ -90,7 +91,7 @@
                     "solo": false,
                     "mute": false,
                     "gain": -3.0,
-                    "frequency": 180.0,
+                    "frequency": 200.0,
                     "q": 0.8
                 },
                 "band1": {
@@ -109,8 +110,8 @@
                     "slope": "x1",
                     "solo": false,
                     "mute": false,
-                    "gain": 2.0,
-                    "frequency": 4000.0,
+                    "gain": 2.5,
+                    "frequency": 5000.0,
                     "q": 1.0
                 },
                 "band3": {
@@ -119,8 +120,8 @@
                     "slope": "x1",
                     "solo": false,
                     "mute": false,
-                    "gain": 2.5,
-                    "frequency": 11000.0,
+                    "gain": 4.0,
+                    "frequency": 12000.0,
                     "q": 0.7
                 }
             }
@@ -130,12 +131,12 @@
             "input-gain": 0.0,
             "output-gain": 0.0,
             "mode": "Downward",
-            "threshold": -28.0,
+            "threshold": -34.0,
             "ratio": 3.0,
             "attack": 10.0,
             "release": 120.0,
             "knee": -6.0,
-            "makeup": 9.5,
+            "makeup": 18.0,
             "sidechain": {
                 "type": "Feed-forward",
                 "mode": "RMS",
@@ -146,14 +147,25 @@
                 "lookahead": 0.0
             }
         },
+        "exciter#0": {
+            "bypass": false,
+            "input-gain": 0.0,
+            "output-gain": 0.0,
+            "amount": 4.0,
+            "harmonics": 7.0,
+            "scope": 6000.0,
+            "ceil": 16000.0,
+            "blend": 0.0,
+            "ceil-active": false
+        },
         "deesser#0": {
             "bypass": false,
             "input-gain": 0.0,
             "output-gain": 0.0,
             "detection": "RMS",
             "mode": "Split",
-            "threshold": -24.0,
-            "ratio": 4.0,
+            "threshold": -32.0,
+            "ratio": 5.0,
             "laxity": 15,
             "makeup": 0.0,
             "f1-freq": 5500.0,

@@ -1,54 +1,28 @@
 {
-    "input": {
+    "output": {
         "blocklist": [],
         "plugins_order": [
-            "filter#0",
-            "deepfilternet#0",
             "equalizer#0",
-            "compressor#0",
+            "bass_enhancer#0",
             "limiter#0"
         ],
-        "filter#0": {
-            "bypass": false,
-            "input-gain": 0.0,
-            "output-gain": 0.0,
-            "type": "High-pass",
-            "mode": "RLC (BT)",
-            "equal-mode": "IIR",
-            "slope": "x2",
-            "frequency": 90.0,
-            "quality": 0.707,
-            "gain": 0.0,
-            "balance": 0.0
-        },
-        "deepfilternet#0": {
-            "bypass": false,
-            "input-gain": 0.0,
-            "output-gain": 0.0,
-            "attenuation-limit": 30.0,
-            "min-processing-threshold": -15.0,
-            "max-erb-processing-threshold": 35.0,
-            "max-df-processing-threshold": 20.0,
-            "min-processing-buffer": 0,
-            "post-filter-beta": 0.0
-        },
         "equalizer#0": {
             "bypass": false,
-            "input-gain": 0.0,
+            "input-gain": -3.0,
             "output-gain": 0.0,
             "mode": "IIR",
             "split-channels": false,
             "num-bands": 2,
             "left": {
                 "band0": {
-                    "type": "Bell",
+                    "type": "Lo-shelf",
                     "mode": "RLC (BT)",
                     "slope": "x1",
                     "solo": false,
                     "mute": false,
-                    "gain": -3.0,
-                    "frequency": 180.0,
-                    "q": 0.8
+                    "gain": 2.0,
+                    "frequency": 80.0,
+                    "q": 0.7
                 },
                 "band1": {
                     "type": "Bell",
@@ -57,20 +31,20 @@
                     "solo": false,
                     "mute": false,
                     "gain": 1.5,
-                    "frequency": 3500.0,
+                    "frequency": 3000.0,
                     "q": 1.0
                 }
             },
             "right": {
                 "band0": {
-                    "type": "Bell",
+                    "type": "Lo-shelf",
                     "mode": "RLC (BT)",
                     "slope": "x1",
                     "solo": false,
                     "mute": false,
-                    "gain": -3.0,
-                    "frequency": 180.0,
-                    "q": 0.8
+                    "gain": 2.0,
+                    "frequency": 80.0,
+                    "q": 0.7
                 },
                 "band1": {
                     "type": "Bell",
@@ -79,31 +53,21 @@
                     "solo": false,
                     "mute": false,
                     "gain": 1.5,
-                    "frequency": 3500.0,
+                    "frequency": 3000.0,
                     "q": 1.0
                 }
             }
         },
-        "compressor#0": {
+        "bass_enhancer#0": {
             "bypass": false,
             "input-gain": 0.0,
             "output-gain": 0.0,
-            "mode": "Downward",
-            "threshold": -26.0,
-            "ratio": 2.5,
-            "attack": 15.0,
-            "release": 150.0,
-            "knee": -6.0,
-            "makeup": 6.5,
-            "sidechain": {
-                "type": "Feed-forward",
-                "mode": "RMS",
-                "source": "Middle",
-                "stereo-split-source": "Left/Right",
-                "preamp": 0.0,
-                "reactivity": 10.0,
-                "lookahead": 0.0
-            }
+            "amount": 4.0,
+            "harmonics": 8.5,
+            "scope": 120.0,
+            "floor": 20.0,
+            "blend": 0.0,
+            "floor-active": false
         },
         "limiter#0": {
             "bypass": false,
@@ -114,7 +78,7 @@
             "dithering": "None",
             "sidechain-type": "Internal",
             "sidechain-preamp": 0.0,
-            "threshold": -3.0,
+            "threshold": -1.0,
             "lookahead": 5.0,
             "attack": 5.0,
             "release": 20.0,

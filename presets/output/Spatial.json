@@ -1,0 +1,32 @@
+{
+    "output": {
+        "blocklist": [],
+        "plugins_order": [
+            "crossfeed#0",
+            "limiter#0"
+        ],
+        "crossfeed#0": {
+            "bypass": false,
+            "input-gain": 0.0,
+            "output-gain": 0.0,
+            "fcut": 700,
+            "feed": 4.5
+        },
+        "limiter#0": {
+            "bypass": false,
+            "input-gain": 0.0,
+            "output-gain": 0.0,
+            "mode": "Herm Thin",
+            "oversampling": "True Peak/24 bit",
+            "dithering": "None",
+            "sidechain-type": "Internal",
+            "sidechain-preamp": 0.0,
+            "threshold": -1.0,
+            "lookahead": 5.0,
+            "attack": 5.0,
+            "release": 20.0,
+            "gain-boost": false,
+            "stereo-link": 100.0
+        }
+    }
+}

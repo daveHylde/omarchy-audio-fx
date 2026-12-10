@@ -62,8 +62,8 @@ settings. PRs adding more are welcome; see `blockTypes` in `Panel.qml`.
 - PipeWire (`pw-link`, `pw-record`, `pw-play`), `pactl`, `socat` and `jq`
 - `lsp-plugins-lv2` for the filter, EQ, compressor, de-esser, limiter and most
   other blocks
-- `deepfilternet-ladspa` for the noise removal block used by the Meeting,
-  Dictation and Podcast presets. Without it EasyEffects passes the audio
+- `deepfilternet-ladspa` for the noise removal block used by every mic
+  preset except Hall. Without it EasyEffects passes the audio
   through that block unchanged and logs "the selected model is not
   installed". Restart EasyEffects after installing it.
 
@@ -112,44 +112,57 @@ preset** writes them into the file; switching presets drops them.
 then correct, level, de-ess, add tone, catch peaks, and limit last. Every
 value is a starting point to adjust by ear.
 
-**Mic**: one preset per use. They share the same order (low cut → denoise →
-EQ → compressor → polish → limiter) and only carry the blocks that use needs.
-Loudness was measured on a real take through each preset.
+**Mic:** named for how they sound, not where you use them. They share one
+order (low cut → denoise → EQ → compressor → polish → limiter) and only carry
+the blocks that sound needs.
 
-| Preset | Chain | Level |
+**Set the mic gain first.** All mic presets assume speech peaks in the
+meter's shaded band (−12 to −6 dB). That is about −30 LUFS raw, which is
+what the reference mic (a USB condenser) gives at 100% gain when you talk
+at normal distance. Loudness below was measured by looping a real voice at
+that level through each preset.
+
+| Preset | Sound | Chain | Level |
+|---|---|---|---|
+| `Natural` | You, just cleaner. Best for dictation. | low cut 80 Hz → DeepFilterNet 20 dB → compressor 2:1 → limiter −2 dB | −20 LUFS |
+| `Clear` | Words cut through. Best for calls. | low cut 90 Hz → DeepFilterNet 30 dB → EQ (−3 dB boom, +2 dB presence) → compressor 2.5:1 → de-esser → limiter −2 dB | −19 LUFS |
+| `Studio` | The broadcast voice. | low cut 80 Hz → DeepFilterNet 40 dB → EQ (boom, mud, presence, air) → compressor 3:1 → de-esser → limiter −1 dBTP | −16 LUFS |
+| `Compressed` | Radio: every word the same level, up front. | low cut 90 Hz → DeepFilterNet 40 dB → EQ → compressor 6:1, fast → exciter → de-esser → limiter −1 dBTP | −14 LUFS |
+| `Warm` | Close and soft, late-night radio. | low cut 70 Hz → DeepFilterNet 30 dB → EQ (+2.5 dB body, −2.5 dB top) → compressor 2.5:1, slow → limiter −1 dBTP | −17 LUFS |
+| `Bright` | Airy and crisp. Good on dull mics. | low cut 100 Hz → DeepFilterNet 30 dB → EQ (mud cut, presence, +4 dB air) → compressor 3:1 → exciter → de-esser → limiter −1 dBTP | −16 LUFS |
+| `Room` | Studio in a small real space. The lifelike one. | Studio + reverb (small, 0.5 s, low mix) before the limiter | −16 LUFS |
+| `Hall` | Big and lush. For singing. | low cut 80 Hz → EQ (mud, presence, air) → compressor 3:1, slow attack → de-esser → reverb (large, 2.6 s) → limiter −1 dBTP | −17 LUFS |
+| `Quiet` | For noisy places: the room disappears between words. | low cut 110 Hz → DeepFilterNet 70 dB → expander 3:1 → EQ (presence) → compressor 2.5:1 → limiter −2 dB | −19 LUFS |
+
+- **Calls (Clear, Natural, Quiet):** turn off the call app's noise
+  suppression so your voice isn't denoised twice. These leave −2 dB of
+  headroom for the app's own auto gain.
+- **Hall** has no AI denoiser, because denoisers chew up sustained notes and
+  vibrato.
+- **A different mic or distance:** set the gain by the meter, not by the
+  number. If a preset still sounds too quiet or loud, use the compressor's
+  **Makeup** knob.
+
+**Speakers**
+
+| Preset | Sound | Chain |
 |---|---|---|
-| `Meeting` | low cut 90 Hz → DeepFilterNet 30 dB → EQ (−3 dB boom, +1.5 dB presence) → compressor 2.5:1 → limiter −3 dB | −18 LUFS |
-| `Dictation` | low cut 80 Hz → DeepFilterNet 20 dB → compressor 2:1 → limiter −3 dB | −20 LUFS |
-| `Podcast` | low cut 80 Hz → DeepFilterNet 40 dB → EQ (boom, mud, presence, air) → compressor 3:1 → de-esser → limiter −1 dBTP | −16 LUFS |
-| `Singing` | low cut 80 Hz → EQ (mud, presence, air) → compressor 3:1, slow attack → de-esser → reverb 1.4 s → limiter −1 dBTP | −16 LUFS |
+| `Flat` | Untouched, with a safety ceiling. | limiter −1 dBTP |
+| `Warm` | Gentle bass lift and softer treble. Easy on long sessions. | EQ (+3 dB low shelf 120 Hz, −1 dB 3 kHz, −2.5 dB high shelf 8 kHz) → limiter |
+| `Punchy` | More bass and presence. | EQ (+2 dB low shelf 80 Hz, +1.5 dB 3 kHz) → bass enhancer → limiter |
+| `Night` | Quiet and loud parts evened out, full sound at low volume. | compressor 4:1 → loudness compensation (ISO 226) → limiter |
+| `Spatial` | Headphones that sound like speakers in front of you. | bs2b crossfeed (700 Hz, 4.5 dB) → limiter |
 
-- **Meeting:** turn off the call app's noise suppression, so your voice isn't denoised twice. The app also runs
-  its own auto gain, so this chain stays light and leaves −3 dB of headroom.
-- **Dictation:** it has no tone shaping and only light denoising. Denoiser artifacts hurt speech recognition
-  more than background noise does.
-- **Singing:** it has no AI denoiser, because denoisers chew up sustained notes and vibrato. The compressor's
-  slow attack keeps the voice lively.
-
-Levels depend on your mic gain. If a preset is too quiet or too loud, use the compressor's **Makeup** knob.
-
-**Output**
-
-- `Speakers`: three room-mode EQ bands at 60, 120 and 250 Hz, all 0 dB. Use
-  them only for cuts, and only below about 300 Hz. ISO 226 loudness
-  compensation for low-volume listening and a bass enhancer are both bypassed
-  by default. A true-peak limiter at −1 dB protects the drivers.
-- `Headphones`: a tone EQ (put your model's
-  [AutoEQ](https://github.com/jaakkopasanen/AutoEq) numbers here), bs2b
-  crossfeed (700 Hz, 4.5 dB), optional loudness compensation and a limiter.
-- `Listen`: a flat 3-band EQ and a limiter.
+For headphone correction, add your model's
+[AutoEQ](https://github.com/jaakkopasanen/AutoEq) numbers as an EQ block.
 
 Install them as shown under [Install](#install). The presets are
 generated by `tools/gen-presets.py`, which has the reasoning for each block.
 
 **Things not in these presets:** Haas delay and other fake stereo on a mono
 voice cause comb filtering when calls are mixed down to mono. Reverb is only
-in Singing: on speech in an untreated room it adds to the room's own
-reflections. Crystalizer
+in Room (kept short and low) and Hall: on speech in an untreated room, more
+of it adds to the room's own reflections. Crystalizer
 and maximizer on a voice bring up sibilance and room noise. These blocks have
 knobs in the popover, so you can still try them.
 
@@ -163,7 +176,7 @@ by the reload. A symlinked preset (e.g. from dotfiles) stays a symlink.
 
 ```
 fx-chain <input|output> <preset> '<values-json>' [block-id...]
-fx-chain input Podcast '{}' gate#0 filter#0 equalizer#0 limiter#0
+fx-chain input Studio '{}' gate#0 filter#0 equalizer#0 limiter#0
 ```
 
 ## Looper details

@@ -3,13 +3,11 @@
         "blocklist": [],
         "plugins_order": [
             "equalizer#0",
-            "crossfeed#0",
-            "loudness#0",
             "limiter#0"
         ],
         "equalizer#0": {
             "bypass": false,
-            "input-gain": 0.0,
+            "input-gain": -3.0,
             "output-gain": 0.0,
             "mode": "IIR",
             "split-channels": false,
@@ -21,8 +19,8 @@
                     "slope": "x1",
                     "solo": false,
                     "mute": false,
-                    "gain": 0.0,
-                    "frequency": 105.0,
+                    "gain": 3.0,
+                    "frequency": 120.0,
                     "q": 0.7
                 },
                 "band1": {
@@ -31,7 +29,7 @@
                     "slope": "x1",
                     "solo": false,
                     "mute": false,
-                    "gain": 0.0,
+                    "gain": -1.0,
                     "frequency": 3000.0,
                     "q": 1.0
                 },
@@ -41,8 +39,8 @@
                     "slope": "x1",
                     "solo": false,
                     "mute": false,
-                    "gain": 0.0,
-                    "frequency": 10000.0,
+                    "gain": -2.5,
+                    "frequency": 8000.0,
                     "q": 0.7
                 }
             },
@@ -53,8 +51,8 @@
                     "slope": "x1",
                     "solo": false,
                     "mute": false,
-                    "gain": 0.0,
-                    "frequency": 105.0,
+                    "gain": 3.0,
+                    "frequency": 120.0,
                     "q": 0.7
                 },
                 "band1": {
@@ -63,7 +61,7 @@
                     "slope": "x1",
                     "solo": false,
                     "mute": false,
-                    "gain": 0.0,
+                    "gain": -1.0,
                     "frequency": 3000.0,
                     "q": 1.0
                 },
@@ -73,29 +71,11 @@
                     "slope": "x1",
                     "solo": false,
                     "mute": false,
-                    "gain": 0.0,
-                    "frequency": 10000.0,
+                    "gain": -2.5,
+                    "frequency": 8000.0,
                     "q": 0.7
                 }
             }
-        },
-        "crossfeed#0": {
-            "bypass": false,
-            "input-gain": 0.0,
-            "output-gain": 0.0,
-            "fcut": 700,
-            "feed": 4.5
-        },
-        "loudness#0": {
-            "bypass": true,
-            "input-gain": 0.0,
-            "output-gain": 0.0,
-            "mode": "IIR",
-            "std": "ISO226-2023",
-            "fft": "4096",
-            "volume": -10.0,
-            "clipping": false,
-            "clipping-range": 6.0
         },
         "limiter#0": {
             "bypass": false,
