@@ -247,6 +247,54 @@ Panel {
     }
   }
 
+  // ---- Mic gain: the real mic EasyEffects records from ------------------------
+  // The default source is EasyEffects' virtual mic (the chain's output), so its
+  // volume is the level *after* processing. Gain belongs before the chain, on the
+  // hardware mic: EasyEffects' configured inputDevice, else the default source if
+  // it is a real device, else the first hardware source.
+  property string micSourceName: ""
+  readonly property var micSource: {
+    var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
+    var first = null
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i]
+      if (!n || n.isSink || n.isStream || !n.audio) continue
+      var name = String(n.name)
+      if (name === "easyeffects_source" || name.indexOf(".monitor") >= 0) continue
+      if (micSourceName && name === micSourceName) return n
+      if (!first) first = n
+    }
+    var d = Pipewire.defaultAudioSource
+    if (d && d.audio && String(d.name) !== "easyeffects_source") return d
+    return first
+  }
+  readonly property real micGain: micSource && micSource.audio ? micSource.audio.volume : 0
+  readonly property bool micMuted: micSource && micSource.audio ? micSource.audio.muted : false
+  function setMicGain(v) { if (micSource && micSource.audio) micSource.audio.volume = Math.max(0, Math.min(1, v)) }
+  function toggleMicMute() { if (micSource && micSource.audio) micSource.audio.muted = !micSource.audio.muted }
+
+  PwObjectTracker { objects: root.micSource ? [root.micSource] : [] }
+
+  // Level of the raw mic, i.e. what enters the chain. peak is linear 0..1.
+  PwNodePeakMonitor {
+    id: micPeak
+    node: root.micSource
+    enabled: root.opened && root.selPipe === "input" && !!root.micSource
+  }
+  readonly property real micDb: micPeak.peak > 0 ? 20 * Math.log(micPeak.peak) / Math.LN10 : -100
+  property real micHoldDb: -100
+  onMicDbChanged: if (micDb > micHoldDb) { micHoldDb = micDb; micHoldTimer.restart() }
+  Timer { id: micHoldTimer; interval: 1500; onTriggered: root.micHoldDb = -100 }
+
+  Process {
+    id: micSourceProc
+    command: ["sh", "-c", "sed -n '/^\\[StreamInputs\\]/,/^\\[/s/^inputDevice=//p' \"${XDG_CONFIG_HOME:-$HOME/.config}/easyeffects/db/easyeffectsrc\" 2>/dev/null | head -1"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.micSourceName = text.trim()
+    }
+  }
+
   // ---- Presets: list per pipeline, switch with load_preset --------------------
   property var presetList: ({ input: [], output: [] })
   property string choosingPreset: ""      // pipe whose preset picker is open
@@ -586,7 +634,7 @@ Panel {
   }
 
   onOpenedChanged: {
-    if (opened) { defaults = {}; error = ""; adding = false; confirmRemove = ""; choosingPreset = ""; presetListProc.running = true; volumeSinkProc.running = true; sock.running = true }
+    if (opened) { defaults = {}; error = ""; adding = false; confirmRemove = ""; choosingPreset = ""; presetListProc.running = true; volumeSinkProc.running = true; micSourceProc.running = true; sock.running = true }
     else { flushPending(); sock.running = false; if (loopState !== "idle") loop("stop") }
   }
 
@@ -873,6 +921,68 @@ Panel {
   }
 
   // Adjustment wheel: drag up/down or scroll; Shift for fine; double-click resets.
+  // Vertical input meter, -60..0 dBFS. Shaded band = speech target (-12..-6 dB),
+  // red top = near clipping. The thin line holds the recent peak.
+  component MicMeter: Item {
+    id: meter
+    width: Style.space(30)
+    function t(db) { return Math.max(0, Math.min(1, (db + 60) / 60)) }
+    readonly property real barH: height - dbLabel.height - Style.space(2)
+
+    Rectangle {
+      id: track
+      width: Style.space(8); height: meter.barH
+      anchors.horizontalCenter: parent.horizontalCenter
+      color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
+      radius: 2
+      opacity: root.micMuted ? 0.35 : 1
+
+      // Target band
+      Rectangle {
+        width: parent.width; x: 0
+        y: parent.height * (1 - meter.t(-6))
+        height: parent.height * (meter.t(-6) - meter.t(-12))
+        color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.22)
+      }
+      // Clip zone
+      Rectangle {
+        width: parent.width; y: 0
+        height: parent.height * (1 - meter.t(-3))
+        color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.25)
+        radius: 2
+      }
+      // Level
+      Rectangle {
+        width: parent.width; radius: 2
+        anchors.bottom: parent.bottom
+        height: parent.height * meter.t(root.micDb)
+        color: root.micDb > -3 ? Commons.Color.urgent : root.accent
+        Behavior on height { NumberAnimation { duration: 60 } }
+      }
+      // Peak hold
+      Rectangle {
+        visible: root.micHoldDb > -60
+        width: parent.width; height: 2
+        y: parent.height * (1 - meter.t(root.micHoldDb)) - 1
+        color: root.micHoldDb > -3 ? Commons.Color.urgent : root.foreground
+      }
+    }
+    // Tick labels for the target band
+    Txt {
+      anchors.right: track.left; anchors.rightMargin: 2
+      y: track.height * (1 - meter.t(-12)) - height / 2
+      text: "-12"; color: root.dim; font.pixelSize: Style.font.caption * 0.8
+    }
+    Txt {
+      id: dbLabel
+      anchors.top: track.bottom; anchors.topMargin: Style.space(2)
+      anchors.horizontalCenter: parent.horizontalCenter
+      text: root.micHoldDb > -60 ? Math.round(root.micHoldDb) + " dB" : "– dB"
+      color: root.micHoldDb > -3 ? Commons.Color.urgent : root.dim
+      font.pixelSize: Style.font.caption
+    }
+  }
+
   component Knob: Item {
     id: knob
     required property var modelData
@@ -1167,7 +1277,7 @@ Panel {
             visible: root.selPipe === "input"
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - volKnob.width - Style.space(12)
+            width: parent.width - volKnob.width - micMeter.width - Style.space(24)
             spacing: Style.space(8)
             LoopButton {
               label: root.loopState === "rec" ? "■  Stop" : "●  Rec"
@@ -1192,18 +1302,33 @@ Panel {
             }
           }
 
-          // Master volume: the output the volume keys control. Double-click mutes.
+          // Mic tab: input meter + mic gain (before the chain).
+          // Speakers tab: master volume (the output the volume keys control).
+          // Double-click either knob to mute.
+          MicMeter {
+            id: micMeter
+            visible: root.selPipe === "input"
+            anchors.right: volKnob.left
+            anchors.rightMargin: Style.space(6)
+            anchors.top: parent.top
+            height: volKnob.height - Style.space(4)
+          }
+
           Knob {
             id: volKnob
+            readonly property bool mic: root.selPipe === "input"
+            readonly property real level: mic ? root.micGain : root.volume
+            readonly property bool muted: mic ? root.micMuted : root.volumeMuted
+            readonly property bool ready: mic ? !!root.micSource : !!root.volumeSink
             anchors.right: parent.right
-            modelData: ({ key: "", label: "Volume", min: 0, max: 100, step: 1, unit: "%" })
+            modelData: ({ key: "", label: mic ? "Mic gain" : "Volume", min: 0, max: 100, step: 1, unit: "%" })
             external: true
-            externalValue: Math.round(root.volume * 100)
-            readoutText: root.volumeMuted ? "Muted" : Math.round(root.volume * 100) + "%"
-            opacity: root.volumeMuted ? 0.5 : (root.volumeSink ? 1 : 0.4)
-            enabled: !!root.volumeSink
-            onSetTo: function(v) { root.setVolume(v / 100) }
-            onReset: root.toggleMute()
+            externalValue: Math.round(level * 100)
+            readoutText: muted ? "Muted" : Math.round(level * 100) + "%"
+            opacity: muted ? 0.5 : (ready ? 1 : 0.4)
+            enabled: ready
+            onSetTo: function(v) { if (mic) root.setMicGain(v / 100); else root.setVolume(v / 100) }
+            onReset: if (mic) root.toggleMicMute(); else root.toggleMute()
           }
         }
       }

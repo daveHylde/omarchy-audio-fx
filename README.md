@@ -27,10 +27,17 @@ loop it through the chain while you tweak by ear.
 - **Looper:** **● Rec** records up to 15 s of the raw mic. Stop early and it
   starts looping right away. **▶ Loop** plays the take through the mic chain
   to your speakers, so every knob change is heard on the same take.
-- **Master volume:** the knob at the bottom right sets the system output
-  volume, the same one the volume keys and Omarchy's audio panel control
-  (the real device behind EasyEffects). Drag or scroll it; double-click mutes
-  and unmutes.
+- **Mic gain and level meter (Mic tab):** the knob at the bottom right sets
+  your microphone's capture level, the input *before* the chain (the device
+  EasyEffects records from, not its virtual mic). The meter next to it shows
+  the raw mic level: aim for speech peaks in the shaded band (−12 to −6 dB),
+  and keep out of the red at the top (clipping). Set the gain first, then
+  tune the chain, because the gate, noise reduction and compressor
+  thresholds all depend on it.
+- **Master volume (Speakers tab):** the same knob sets the system output
+  volume, the one the volume keys and Omarchy's audio panel control (the
+  real device behind EasyEffects).
+- Drag or scroll either knob; double-click mutes and unmutes.
 - **Keyboard:** ←/→ walks the pedals, Enter bypasses, Esc closes.
 - Right-click the bar icon to open EasyEffects.
 
