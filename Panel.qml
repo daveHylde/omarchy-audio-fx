@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import qs.Commons
 import qs.Commons as Commons
@@ -154,9 +155,9 @@ Panel {
       }
   }
 
-  // Tabs: the two chains, then the Mixer (Omarchy's stock audio panel, ported).
+  // Tabs: the two chains, then the Mixer (one knob per app).
   readonly property var tabOrder: ["input", "output", "mixer"]
-  function showTab(pipe) { selPipe = pipe }
+  function showTab(pipe) { selPipe = pipe; refreshMix() }
   function cycleTab(d) {
     var i = tabOrder.indexOf(selPipe)
     choosingDevice = ""
@@ -260,7 +261,11 @@ Panel {
   // hardware mic: EasyEffects' configured inputDevice, else the default source if
   // it is a real device, else the first hardware source.
   property string micSourceName: ""
+  // If apps record straight from a real mic (system input set to it, bypassing
+  // the chain), the gain follows that mic instead.
   readonly property var micSource: {
+    var d0 = Pipewire.defaultAudioSource
+    if (d0 && d0.audio && String(d0.name).indexOf("easyeffects_") !== 0 && String(d0.name).indexOf(".monitor") < 0) return d0
     var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
     var first = null
     for (var i = 0; i < nodes.length; i++) {
@@ -332,6 +337,148 @@ Panel {
     var name = deviceName(pipe), list = devicesFor(pipe)
     for (var i = 0; i < list.length; i++) if (list[i].name === name) return list[i].label
     return name ? name + " (not connected)" : "Default device"
+  }
+
+  // ---- System defaults: where apps play to and record from -------------------
+  // What Omarchy's own audio panel picks. Separate from the chain's device above:
+  // apps usually play to and record from EasyEffects' sink and source (through
+  // the chain), and the chain plays to and records from a real device.
+  property var deviceAvailability: ({ output: {}, input: {} })
+  function systemDevicesFor(pipe) {
+    var nodes = Pipewire.nodes ? Pipewire.nodes.values : [], names = [], out = []
+    var current = pipe === "output" ? Pipewire.defaultAudioSink : Pipewire.defaultAudioSource
+    var avail = deviceAvailability[pipe] || {}
+    for (var i = 0; i < nodes.length; i++) if (nodes[i] && nodes[i].name) names.push(String(nodes[i].name))
+    for (i = 0; i < nodes.length; i++) {
+      var n = nodes[i]
+      if (!n || n.isStream || n.isSink !== (pipe === "output")) continue
+      var name = String(n.name || "")
+      if (!name || name === "quickshell" || name.indexOf(".monitor") >= 0 || AudioNodes.platformHides(name, names)) continue
+      if (avail[name] === false && !(current && current.id === n.id)) continue
+      out.push({ id: n.id, name: name, label: String(n.description || n.nickname || name) })
+    }
+    return out
+  }
+  function systemDefault(pipe) {
+    var d = pipe === "output" ? Pipewire.defaultAudioSink : Pipewire.defaultAudioSource
+    return d ? String(d.name || "") : ""
+  }
+  function setSystemDefault(pipe, dev) {
+    var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i]
+      if (!n || n.id !== dev.id || String(n.name) !== dev.name) continue
+      if (pipe === "output") Pipewire.preferredDefaultAudioSink = n
+      else if (n.audio) Pipewire.preferredDefaultAudioSource = n
+      Quickshell.execDetached([pipe === "output" ? "omarchy-audio-output-set-default" : "omarchy-audio-input-set-default", String(n.id), dev.name])
+      return
+    }
+  }
+  Process {
+    id: availProc
+    // Unplugged ports (an HDMI output with no screen, a jack with nothing in it) are hidden, as Omarchy's panel does.
+    command: ["sh", "-c", "omarchy-audio-sink-availability; echo ---; omarchy-audio-sink-availability sources"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var parts = text.split("---"), r = { output: {}, input: {} }
+        ;["output", "input"].forEach(function(k, j) {
+          (parts[j] || "").split("\n").forEach(function(l) {
+            var f = l.trim().split(/\s+/)
+            if (f.length >= 2) r[k][f[0]] = f[1] !== "0"
+          })
+        })
+        root.deviceAvailability = r
+      }
+    }
+  }
+  Timer {
+    interval: 5000
+    repeat: true
+    triggeredOnStart: true
+    running: root.opened && root.choosingDevice !== ""
+    onTriggered: if (!availProc.running) availProc.running = true
+  }
+
+  // ---- Mixer: one knob per app playing sound ------------------------------------
+  // Tiles hold { id, name } snapshots, never PwNodes: a delegate holding a node
+  // PipeWire has removed can take the shell down. Each tile looks its node up.
+  readonly property var mprisPlayers: Mpris.players ? Mpris.players.values : []
+  readonly property var mediaService: bar && bar.shell && typeof bar.shell.firstPartyServiceFor === "function"
+    ? bar.shell.firstPartyServiceFor("omarchy.media") : null
+  readonly property var activePlayer: {
+    if (mediaService && mediaService.activePlayer) return mediaService.activePlayer
+    for (var i = 0; i < mprisPlayers.length; i++) if (mprisPlayers[i].isPlaying) return mprisPlayers[i]
+    return null
+  }
+  function prop(n, k) { return n && n.properties ? String(n.properties[k] || "") : "" }
+  readonly property var liveStreams: {
+    var nodes = Pipewire.nodes ? Pipewire.nodes.values : [], out = [], names = []
+    for (var i = 0; i < nodes.length; i++) if (nodes[i] && nodes[i].name) names.push(String(nodes[i].name))
+    for (i = 0; i < nodes.length; i++) {
+      var n = nodes[i]
+      if (!n || !n.isStream || !n.isSink || !n.audio) continue
+      var name = String(n.name || "")
+      if (name.indexOf("omarchy_speaker_tuning") === 0 || name.indexOf("ee_") === 0 || AudioNodes.platformHides(name, names)) continue
+      if (prop(n, "application.id") === "com.github.wwmm.easyeffects") continue
+      out.push(n)
+    }
+    return out
+  }
+  PwObjectTracker { objects: root.selPipe === "mixer" && root.opened ? root.liveStreams : [] }
+  function streamApp(n) { return prop(n, "application.name") || prop(n, "application.process.binary") || String(n.description || n.name || "App") }
+  // The app's MPRIS player, matched on its name or binary.
+  function playerFor(n) {
+    var keys = [streamApp(n), prop(n, "application.process.binary")].map(function(s) { return s.toLowerCase() }).filter(function(s) { return s })
+    for (var i = 0; i < mprisPlayers.length; i++) {
+      var p = mprisPlayers[i]
+      var ids = [String(p.identity || ""), String(p.desktopEntry || "")].map(function(s) { return s.toLowerCase() })
+      for (var j = 0; j < keys.length; j++)
+        for (var k = 0; k < ids.length; k++)
+          if (ids[k] && (ids[k] === keys[j] || ids[k].indexOf(keys[j]) === 0 || keys[j].indexOf(ids[k]) === 0)) return p
+    }
+    return null
+  }
+  property var mixRows: []
+  function refreshMix() {
+    if (!opened || selPipe !== "mixer") { mixRows = []; return }
+    var rows = [], seen = {}
+    for (var i = 0; i < liveStreams.length; i++) {
+      var n = liveStreams[i], p = playerFor(n)
+      var label = p && p.identity ? String(p.identity) : streamApp(n)
+      seen[label] = (seen[label] || 0) + 1
+      rows.push({ id: n.id, name: String(n.name || ""), label: label, media: prop(n, "media.name") })
+    }
+    // Two streams from one app: tell them apart by what they play.
+    for (i = 0; i < rows.length; i++)
+      if (seen[rows[i].label] > 1 && rows[i].media && rows[i].media !== rows[i].label) rows[i].label += " · " + rows[i].media
+    mixRows = rows
+    if (mixSel >= rows.length + 1) mixSel = rows.length
+  }
+  onLiveStreamsChanged: mixRefresh.restart()
+  Timer { id: mixRefresh; interval: 75; onTriggered: root.refreshMix() }
+  function streamNode(row) {
+    if (!row) return null
+    for (var i = 0; i < liveStreams.length; i++)
+      if (liveStreams[i].id === row.id && String(liveStreams[i].name || "") === row.name) return liveStreams[i]
+    return null
+  }
+  function streamIsActive(row) {
+    var n = streamNode(row)
+    return !!n && !!activePlayer && playerFor(n) === activePlayer && !!activePlayer.isPlaying
+  }
+  // Tile 0 is the master volume, 1.. the apps.
+  property int mixSel: 0
+  function mixStep(dx) { var c = mixRows.length + 1; mixSel = (mixSel + dx + c) % c }
+  function mixToggleMute(i) {
+    if (i === 0) { toggleMute(); return }
+    var n = streamNode(mixRows[i - 1])
+    if (n && n.audio) n.audio.muted = !n.audio.muted
+  }
+  function mixNudge(i, d) {
+    if (i === 0) { setVolume(volume + d); return }
+    var n = streamNode(mixRows[i - 1])
+    if (n && n.audio) n.audio.volume = Math.max(0, Math.min(1.5, Math.round((n.audio.volume + d) * 100) / 100))
   }
 
   function switchDevice(pipe, name) {
@@ -801,6 +948,7 @@ Panel {
   Component.onDestruction: if (loopState !== "idle") Quickshell.execDetached([fxLoop, "stop"])
 
   onOpenedChanged: {
+    refreshMix()
     if (opened) { defaults = {}; error = ""; adding = false; confirmRemove = ""; choosingPreset = ""; choosingDevice = ""; presetListProc.running = true; volumeSinkProc.running = true; micSourceProc.running = true; sock.running = true }
     else { flushPending(); sock.running = false; if (loopState !== "idle") loop("stop") }
   }
@@ -1382,6 +1530,76 @@ Panel {
   }
 
   // Adjustment wheel: drag up/down or scroll; Shift for fine; double-click resets.
+  // A Mixer tile: a pedal-like frame with a mute dot, a knob and the app's name.
+  // The selected tile has the accent frame; the app playing media is in accent.
+  component MixKnob: Rectangle {
+    id: mk
+    property int index: 0
+    property string label
+    property bool active: false
+    property bool ready: true
+    property real level: 0
+    property bool muted: false
+    property int maxPct: 150
+    signal setTo(real v)
+    signal reset()
+    readonly property bool isSelected: root.mixSel === index
+    width: Style.space(84)
+    height: mkCol.implicitHeight + Style.space(12)
+    radius: Style.cornerRadius
+    color: isSelected ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.18) : "transparent"
+    border.width: isSelected ? 2 : 1
+    border.color: isSelected ? root.accent : root.dim
+    opacity: ready ? 1 : 0.4
+
+    // Clicks on the frame select it; right-click mutes.
+    MouseArea {
+      anchors.fill: parent
+      acceptedButtons: Qt.LeftButton | Qt.RightButton
+      onClicked: function(m) {
+        root.mixSel = mk.index
+        if (m.button === Qt.RightButton && mk.ready) root.mixToggleMute(mk.index)
+      }
+    }
+    Column {
+      id: mkCol
+      anchors.top: parent.top
+      anchors.topMargin: Style.space(6)
+      anchors.horizontalCenter: parent.horizontalCenter
+      spacing: Style.space(2)
+      Rectangle {
+        width: Style.space(8); height: width; radius: width / 2
+        anchors.horizontalCenter: parent.horizontalCenter
+        color: mk.muted ? Commons.Color.urgent : root.accent
+        MouseArea {
+          anchors.fill: parent
+          anchors.margins: -Style.space(6)
+          cursorShape: Qt.PointingHandCursor
+          onClicked: { root.mixSel = mk.index; if (mk.ready) root.mixToggleMute(mk.index) }
+        }
+      }
+      Knob {
+        modelData: ({ key: "", label: "", min: 0, max: mk.maxPct, step: 1, unit: "%" })
+        external: true
+        externalValue: Math.round(mk.level * 100)
+        readoutText: mk.muted ? "Muted" : Math.round(mk.level * 100) + "%"
+        opacity: mk.muted ? 0.5 : 1
+        enabled: mk.ready
+        onSetTo: function(v) { root.mixSel = mk.index; mk.setTo(v) }
+        onReset: { root.mixSel = mk.index; mk.reset() }
+        onRightClicked: { root.mixSel = mk.index; root.mixToggleMute(mk.index) }
+      }
+      Txt {
+        width: mk.width - Style.space(8)
+        horizontalAlignment: Text.AlignHCenter
+        text: mk.label
+        color: mk.active ? root.accent : root.foreground
+        font.bold: mk.active
+        font.pixelSize: Style.font.caption
+      }
+    }
+  }
+
   component Knob: Item {
     id: knob
     required property var modelData
@@ -1393,6 +1611,7 @@ Panel {
     property string readoutText: ""
     signal setTo(real v)
     signal reset()
+    signal rightClicked()
     readonly property real value: external ? externalValue : (root.values[p.key] !== undefined ? root.values[p.key] : p.min)
 
     width: Style.space(72)
@@ -1435,14 +1654,18 @@ Panel {
       MouseArea {
         anchors.fill: parent
         cursorShape: Qt.SizeVerCursor
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
         property real startY: 0
         property real startT: 0
         onPressed: function(m) { startY = m.y; startT = knob.norm(knob.value) }
+        onClicked: function(m) { if (m.button === Qt.RightButton) knob.rightClicked() }
         onPositionChanged: function(m) {
+          if (!(m.buttons & Qt.LeftButton)) return
           var span = (m.modifiers & Qt.ShiftModifier) ? 600 : 150
           knob.moveTo(startT + (startY - m.y) / span)
         }
-        onDoubleClicked: {
+        onDoubleClicked: function(m) {
+          if (m.button !== Qt.LeftButton) return
           if (knob.external) knob.reset()
           else if (root.defaults[knob.p.key] !== undefined) root.set(knob.p.key, root.defaults[knob.p.key])
         }
@@ -1471,6 +1694,7 @@ Panel {
       anchors.top: readout.bottom
       anchors.horizontalCenter: parent.horizontalCenter
       text: knob.p.label
+      height: text ? implicitHeight : 0
       color: root.dim
       font.pixelSize: Style.font.caption
     }
@@ -1493,21 +1717,22 @@ Panel {
       anchors.fill: parent
       onCloseRequested: root.close()
       onMoveRequested: function(dx, dy) {
-        if (root.selPipe === "mixer") {
-          // Up/down walk the mixer rows (up from the top goes back to Output),
-          // left/right change the focused slider.
-          if (dy !== 0 && !mixer.moveCursor(dy)) root.showTab("output")
-          else if (dx !== 0) mixer.adjustVolume(dx * 0.05)
-        }
+        if (dx !== 0 && root.selPipe === "mixer") root.mixStep(dx)
         else if (dx !== 0) root.step(dx)
         else if (dy !== 0) root.cycleTab(dy)
       }
       onActivateRequested: {
-        if (root.selPipe === "mixer") mixer.activateCursor()
+        if (root.selPipe === "mixer") root.mixToggleMute(root.mixSel)
         else if (root.block) root.toggleBypass(root.block)
       }
       onTabRequested: function(direction) { root.cycleTab(direction) }
-      onTextKey: function(t) { if ((t === "m" || t === "M") && root.selPipe === "mixer") mixer.muteCursor() }
+      // Mixer: + and - nudge the selected knob by 5%, m mutes it.
+      onTextKey: function(t) {
+        if (root.selPipe !== "mixer") return
+        if (t === "+" || t === "=") root.mixNudge(root.mixSel, 0.05)
+        else if (t === "-" || t === "_") root.mixNudge(root.mixSel, -0.05)
+        else if (t === "m" || t === "M") root.mixToggleMute(root.mixSel)
+      }
 
       Column {
         id: column
@@ -1605,6 +1830,32 @@ Panel {
           visible: root.choosingDevice === root.selPipe
           width: parent.width
           spacing: Style.space(4)
+          Txt {
+            text: root.selPipe === "input" ? "Apps record from (system input)" : "Apps play to (system output)"
+            color: root.dim
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+          Flow {
+            width: parent.width
+            spacing: Style.space(6)
+            Repeater {
+              model: root.choosingDevice ? root.systemDevicesFor(root.choosingDevice) : []
+              delegate: LoopButton {
+                required property var modelData
+                label: modelData.label
+                active: modelData.name === root.systemDefault(root.selPipe)
+                onClicked: root.setSystemDefault(root.selPipe, modelData)
+              }
+            }
+          }
+          Txt {
+            topPadding: Style.space(6)
+            text: root.selPipe === "input" ? "Chain records from (EasyEffects)" : "Chain plays to (EasyEffects)"
+            color: root.dim
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
           Flow {
             width: parent.width
             spacing: Style.space(6)
@@ -1622,7 +1873,7 @@ Panel {
             width: parent.width
             wrapMode: Text.WordWrap
             elide: Text.ElideNone
-            text: "Switching restarts EasyEffects: about a second of silence on both chains."
+            text: "Picking a system device is instant. Switching the chain's device restarts EasyEffects: about a second of silence on both chains."
                 + (root.dirty.input || root.dirty.output ? " Unsaved knob changes (•) are dropped." : "")
             color: root.dim
             font.pixelSize: Style.font.caption
@@ -1632,15 +1883,44 @@ Panel {
         ChainRow { visible: root.selPipe === "input"; pipe: "input"; label: "Input"; from: "MIC"; to: "OUT" }
         ChainRow { visible: root.selPipe === "output"; pipe: "output"; label: "Output"; from: "APPS"; to: "SPKR" }
 
-        // Mixer tab: system output/input devices and volumes, per-app volume.
-        Mixer {
-          id: mixer
+        // Mixer tab: the master volume, then one knob per app playing sound.
+        Flow {
           visible: root.selPipe === "mixer"
-          opened: root.opened && root.selPipe === "mixer"
-          bar: root.bar
-          volumeSink: root.volumeSink
           width: parent.width
-          height: visible ? implicitHeight : 0
+          spacing: Style.space(6)
+          MixKnob {
+            index: 0
+            label: "Master"
+            ready: root.hasOutput
+            level: root.volume
+            muted: root.volumeMuted
+            maxPct: 100
+            onSetTo: function(v) { root.setVolume(v / 100) }
+            onReset: root.setVolume(1)
+          }
+          Repeater {
+            model: root.mixRows
+            delegate: MixKnob {
+              required property var modelData
+              required property int index
+              readonly property var node: root.streamNode(modelData)
+              index: index + 1
+              label: modelData.label
+              active: root.streamIsActive(modelData)
+              ready: !!node && !!node.audio
+              level: ready ? node.audio.volume : 0
+              muted: ready && node.audio.muted
+              maxPct: 150
+              onSetTo: function(v) { if (node && node.audio) node.audio.volume = v / 100 }
+              onReset: if (node && node.audio) node.audio.volume = 1
+            }
+          }
+        }
+        Txt {
+          visible: root.selPipe === "mixer" && root.mixRows.length === 0
+          text: "No app is playing sound."
+          color: root.dim
+          font.pixelSize: Style.font.caption
         }
 
         PanelSeparator { foreground: root.foreground; visible: root.block !== null }
@@ -1716,7 +1996,6 @@ Panel {
         }
 
         Item {
-          visible: root.selPipe !== "mixer"
           width: parent.width
           height: hint.implicitHeight
           Txt {
@@ -1726,7 +2005,8 @@ Panel {
             anchors.rightMargin: Style.space(12)
             wrapMode: Text.WordWrap
             elide: Text.ElideNone
-            text: root.switchingDevice ? "Switching device: restarting EasyEffects…"
+            text: root.selPipe === "mixer" ? "Drag or scroll a knob (Shift: fine), double-click sets 100%. Dot or right-click mutes. ←/→ selects, + and − nudge, Enter mutes."
+                : root.switchingDevice ? "Switching device: restarting EasyEffects…"
                 : root.busy ? "Updating chain…"
                 : "Drag or scroll a knob (Shift: fine), double-click resets. Dot or right-click bypasses. Drag a block to move it, + adds one."
             color: root.dim
@@ -1739,7 +2019,7 @@ Panel {
             text: root.savedNote || "Save to preset"
             color: root.savedNote ? root.accent : root.dim
             font.pixelSize: Style.font.caption
-            visible: !!root.presetNames[root.selPipe]
+            visible: root.selPipe !== "mixer" && !!root.presetNames[root.selPipe]
             MouseArea {
               anchors.fill: parent
               cursorShape: Qt.PointingHandCursor

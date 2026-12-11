@@ -23,7 +23,9 @@ loop it through the chain while you tweak by ear.
   presets.
 - **Device picker:** the device name at the top right of each tab is the mic
   the input chain records from, or the output the output chain plays to.
-  Click it to pick another one. EasyEffects only switches devices on restart,
+  Click it to pick another one. The same list also sets the system output or
+  input (where apps play to and record from, as Omarchy's audio panel does,
+  virtual devices included): that is instant. EasyEffects only switches devices on restart,
   so this restarts it and loads your presets again: about a second of silence
   on both chains. Unsaved knob changes are dropped.
 - **Response graph:** the footer shows the chain's live spectrum after
@@ -57,16 +59,15 @@ loop it through the chain while you tweak by ear.
   volume, the one the volume keys and Omarchy's audio panel control (the
   real device behind EasyEffects).
 - Drag or scroll either knob; double-click mutes and unmutes.
-- **Mixer tab:** everything Omarchy's own audio panel does, so nothing is lost
-  by taking `omarchy.audio` off the bar: a mute-all switch, the system output
-  volume and default output device, the default input's volume, level meter
-  and device, and per-app volume (to 150%) and mute, with the playing media
-  player in bold. Right-click a slider to mute it. Picking a device here sets
-  the system default; the device picker on the chain tabs sets what
-  EasyEffects uses.
-- **Keyboard:** ←/→ walks the blocks, Enter bypasses, ↑/↓ and Tab switch tabs,
-  Esc closes. On the Mixer tab ↑/↓ walk the rows, ←/→ change the focused
-  slider, Enter mutes or picks, m mutes.
+- **Mixer tab:** the master volume, then one knob per app playing sound,
+  added and removed live, named after the app or its media player (the one
+  playing media is in accent). The knobs work like the chain's: drag or scroll
+  (Shift: fine), 0 to 150%; double-click sets 100%; the dot or right-click
+  mutes.
+- **Keyboard:** ←/→ walks the blocks (Mixer: the knobs), Enter bypasses
+  (Mixer: mutes), ↑/↓ and Tab switch tabs, Esc closes. On the Mixer tab + and
+  − nudge the selected knob by 5% and m mutes it. Super+Ctrl+A opens the
+  popup if you bind it (see Install).
 - Middle-click the bar icon to open EasyEffects.
 
 Knobs are wired for these EasyEffects blocks:
@@ -111,6 +112,14 @@ omarchy plugin add https://github.com/daveHylde/omarchy-audio-fx.git --enable
 
 The widget lands in the right side of the bar. Update with
 `omarchy plugin update davehylde.audio-fx`.
+
+It replaces Omarchy's volume icon, so drop `omarchy.audio` from the bar, and
+point Omarchy's audio key at it in `~/.config/hypr/bindings.lua`:
+
+```lua
+hl.unbind("SUPER + CTRL + A")
+o.bind("SUPER + CTRL + A", "Audio", { panel = "davehylde.audio-fx" })
+```
 
 To get the presets, copy them into EasyEffects' preset folders:
 
@@ -252,9 +261,6 @@ It notes the loaded presets and the global bypass, quits EasyEffects, writes
 the device into `~/.config/easyeffects/db/easyeffectsrc`, starts
 `easyeffects --service-mode -w` again and restores both. A bypassed chain is
 bypassed again afterwards.
-
-The Mixer tab's logic (`AudioModel.js`, `Mixer.qml`) is ported from Omarchy's
-audio panel (MIT).
 
 ## License
 

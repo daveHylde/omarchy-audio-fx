@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "davehylde.audio-fx",
   "name": "Signal Chain",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "David Hyldgaard",
   "license": "MIT",
   "description": "EasyEffects input and output signal chains in the bar: see every block, turn its knobs, reorder, add or remove blocks, bypass a block or a chain, switch devices and presets, and loop a recorded take while you tweak.",
