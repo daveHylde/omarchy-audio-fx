@@ -894,6 +894,18 @@ Panel {
     readonly property int barW: 3
     readonly property int gap: 1
     readonly property int stub: 2
+    // Idle (both sides silent for a moment): a fixed equalizer glyph in the bar
+    // color, so the icon reads as sound rather than as empty stubs. The hold
+    // keeps gaps between tracks from flickering to it.
+    readonly property var idleShape: [0.4, 0.7, 1.0, 0.6, 0.35]
+    readonly property bool silent: root.meterOut.every(function(v) { return v === 0 }) && root.meterIn.every(function(v) { return v === 0 })
+    property bool idle: true
+    // Heights animate only while switching between idle and live, not per frame.
+    property bool settling: false
+    onSilentChanged: if (silent) idleHold.restart(); else { idleHold.stop(); if (idle) { idle = false; settle() } }
+    function settle() { settling = true; settleTimer.restart() }
+    Timer { id: idleHold; interval: 1500; onTriggered: { spectrumIcon.idle = true; spectrumIcon.settle() } }
+    Timer { id: settleTimer; interval: Style.duration(200) + 20; onTriggered: spectrumIcon.settling = false }
     width: root.meterBands * (barW + gap) - gap
     height: Math.round(Style.bar.iconSize * 1.1)
     x: Math.round((button.width - width) / 2)
@@ -912,9 +924,13 @@ Panel {
         Rectangle {
           anchors.bottom: parent.bottom
           width: parent.width
-          height: Math.round(spectrumIcon.stub + (parent.height - spectrumIcon.stub) * (root.meterOut[parent.index] || 0))
+          height: spectrumIcon.idle
+            ? Math.round(parent.height * spectrumIcon.idleShape[parent.index])
+            : Math.round(spectrumIcon.stub + (parent.height - spectrumIcon.stub) * (root.meterOut[parent.index] || 0))
           color: button.foreground
-          opacity: 0.55
+          opacity: spectrumIcon.idle ? 1 : 0.55
+          Behavior on height { enabled: spectrumIcon.settling; NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+          Behavior on opacity { enabled: spectrumIcon.settling; NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
         }
         Rectangle {
           readonly property real level: root.inputMuted ? 0 : (root.meterIn[parent.index] || 0)

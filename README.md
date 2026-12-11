@@ -16,6 +16,7 @@ loop it through the chain while you tweak by ear.
   show the input chain (mic). Scroll changes the volume (with the OSD),
   right-click mutes or unmutes everything, middle-click opens EasyEffects. A
   muted output shows the muted-speaker glyph; a muted mic shows red stubs.
+  When both sides are silent it settles into a fixed equalizer glyph.
   It replaces Omarchy's volume icon, so take `omarchy.audio` off the bar.
 - **Two signal chains, one tab each:** Input is MIC → … → OUT (EasyEffects
   input), Output is APPS → … → SPKR (EasyEffects output), read from the loaded
