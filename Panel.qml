@@ -1534,7 +1534,7 @@ Panel {
   // The selected tile has the accent frame; the app playing media is in accent.
   component MixKnob: Rectangle {
     id: mk
-    property int index: 0
+    property int tile: 0
     property string label
     property bool active: false
     property bool ready: true
@@ -1543,7 +1543,7 @@ Panel {
     property int maxPct: 150
     signal setTo(real v)
     signal reset()
-    readonly property bool isSelected: root.mixSel === index
+    readonly property bool isSelected: root.mixSel === tile
     width: Style.space(84)
     height: mkCol.implicitHeight + Style.space(12)
     radius: Style.cornerRadius
@@ -1557,8 +1557,8 @@ Panel {
       anchors.fill: parent
       acceptedButtons: Qt.LeftButton | Qt.RightButton
       onClicked: function(m) {
-        root.mixSel = mk.index
-        if (m.button === Qt.RightButton && mk.ready) root.mixToggleMute(mk.index)
+        root.mixSel = mk.tile
+        if (m.button === Qt.RightButton && mk.ready) root.mixToggleMute(mk.tile)
       }
     }
     Column {
@@ -1575,7 +1575,7 @@ Panel {
           anchors.fill: parent
           anchors.margins: -Style.space(6)
           cursorShape: Qt.PointingHandCursor
-          onClicked: { root.mixSel = mk.index; if (mk.ready) root.mixToggleMute(mk.index) }
+          onClicked: { root.mixSel = mk.tile; if (mk.ready) root.mixToggleMute(mk.tile) }
         }
       }
       Knob {
@@ -1585,9 +1585,9 @@ Panel {
         readoutText: mk.muted ? "Muted" : Math.round(mk.level * 100) + "%"
         opacity: mk.muted ? 0.5 : 1
         enabled: mk.ready
-        onSetTo: function(v) { root.mixSel = mk.index; mk.setTo(v) }
-        onReset: { root.mixSel = mk.index; mk.reset() }
-        onRightClicked: { root.mixSel = mk.index; root.mixToggleMute(mk.index) }
+        onSetTo: function(v) { root.mixSel = mk.tile; mk.setTo(v) }
+        onReset: { root.mixSel = mk.tile; mk.reset() }
+        onRightClicked: { root.mixSel = mk.tile; root.mixToggleMute(mk.tile) }
       }
       Txt {
         width: mk.width - Style.space(8)
@@ -1889,7 +1889,7 @@ Panel {
           width: parent.width
           spacing: Style.space(6)
           MixKnob {
-            index: 0
+            tile: 0
             label: "Master"
             ready: root.hasOutput
             level: root.volume
@@ -1904,7 +1904,7 @@ Panel {
               required property var modelData
               required property int index
               readonly property var node: root.streamNode(modelData)
-              index: index + 1
+              tile: index + 1
               label: modelData.label
               active: root.streamIsActive(modelData)
               ready: !!node && !!node.audio
