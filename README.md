@@ -57,7 +57,16 @@ loop it through the chain while you tweak by ear.
   volume, the one the volume keys and Omarchy's audio panel control (the
   real device behind EasyEffects).
 - Drag or scroll either knob; double-click mutes and unmutes.
-- **Keyboard:** ←/→ walks the blocks, Enter bypasses, Esc closes.
+- **Mixer tab:** everything Omarchy's own audio panel does, so nothing is lost
+  by taking `omarchy.audio` off the bar: a mute-all switch, the system output
+  volume and default output device, the default input's volume, level meter
+  and device, and per-app volume (to 150%) and mute, with the playing media
+  player in bold. Right-click a slider to mute it. Picking a device here sets
+  the system default; the device picker on the chain tabs sets what
+  EasyEffects uses.
+- **Keyboard:** ←/→ walks the blocks, Enter bypasses, ↑/↓ and Tab switch tabs,
+  Esc closes. On the Mixer tab ↑/↓ walk the rows, ←/→ change the focused
+  slider, Enter mutes or picks, m mutes.
 - Middle-click the bar icon to open EasyEffects.
 
 Knobs are wired for these EasyEffects blocks:
@@ -243,6 +252,9 @@ It notes the loaded presets and the global bypass, quits EasyEffects, writes
 the device into `~/.config/easyeffects/db/easyeffectsrc`, starts
 `easyeffects --service-mode -w` again and restores both. A bypassed chain is
 bypassed again afterwards.
+
+The Mixer tab's logic (`AudioModel.js`, `Mixer.qml`) is ported from Omarchy's
+audio panel (MIT).
 
 ## License
 

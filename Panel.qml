@@ -154,7 +154,14 @@ Panel {
       }
   }
 
+  // Tabs: the two chains, then the Mixer (Omarchy's stock audio panel, ported).
+  readonly property var tabOrder: ["input", "output", "mixer"]
   function showTab(pipe) { selPipe = pipe }
+  function cycleTab(d) {
+    var i = tabOrder.indexOf(selPipe)
+    choosingDevice = ""
+    showTab(tabOrder[(i + d + tabOrder.length) % tabOrder.length])
+  }
 
   // Keyboard: walk the pedals of the current tab.
   function step(dx) {
@@ -359,7 +366,7 @@ Panel {
   readonly property real gDb: 18       // EQ curve: ±gDb across the full height
   property var spectrum: []            // dBFS per band, from fx-spectrum
   readonly property string fxSpectrum: decodeURIComponent(Qt.resolvedUrl("fx-spectrum").toString().replace(/^file:\/\//, ""))
-  readonly property string specWant: opened && !switchingDevice ? selPipe : ""
+  readonly property string specWant: opened && !switchingDevice && selPipe !== "mixer" ? selPipe : ""
   onSpecWantChanged: restartSpectrum()
 
   function restartSpectrum() {
@@ -1486,10 +1493,21 @@ Panel {
       anchors.fill: parent
       onCloseRequested: root.close()
       onMoveRequested: function(dx, dy) {
-        if (dx !== 0) root.step(dx)
-        else if (dy !== 0) root.showTab(root.selPipe === "input" ? "output" : "input")
+        if (root.selPipe === "mixer") {
+          // Up/down walk the mixer rows (up from the top goes back to Output),
+          // left/right change the focused slider.
+          if (dy !== 0 && !mixer.moveCursor(dy)) root.showTab("output")
+          else if (dx !== 0) mixer.adjustVolume(dx * 0.05)
+        }
+        else if (dx !== 0) root.step(dx)
+        else if (dy !== 0) root.cycleTab(dy)
       }
-      onActivateRequested: if (root.block) root.toggleBypass(root.block)
+      onActivateRequested: {
+        if (root.selPipe === "mixer") mixer.activateCursor()
+        else if (root.block) root.toggleBypass(root.block)
+      }
+      onTabRequested: function(direction) { root.cycleTab(direction) }
+      onTextKey: function(t) { if ((t === "m" || t === "M") && root.selPipe === "mixer") mixer.muteCursor() }
 
       Column {
         id: column
@@ -1550,7 +1568,7 @@ Panel {
             id: tabs
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            options: [{ value: "input", label: "Input" }, { value: "output", label: "Output" }]
+            options: [{ value: "input", label: "Input" }, { value: "output", label: "Output" }, { value: "mixer", label: "Mixer" }]
             value: root.selPipe
             foreground: root.foreground
             accent: root.accent
@@ -1560,6 +1578,7 @@ Panel {
             onChanged: function(v) { root.choosingDevice = ""; root.showTab(v) }
           }
           Txt {
+            visible: root.selPipe !== "mixer"
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(implicitWidth, parent.width - tabs.width - Style.space(16))
@@ -1612,6 +1631,17 @@ Panel {
 
         ChainRow { visible: root.selPipe === "input"; pipe: "input"; label: "Input"; from: "MIC"; to: "OUT" }
         ChainRow { visible: root.selPipe === "output"; pipe: "output"; label: "Output"; from: "APPS"; to: "SPKR" }
+
+        // Mixer tab: system output/input devices and volumes, per-app volume.
+        Mixer {
+          id: mixer
+          visible: root.selPipe === "mixer"
+          opened: root.opened && root.selPipe === "mixer"
+          bar: root.bar
+          volumeSink: root.volumeSink
+          width: parent.width
+          height: visible ? implicitHeight : 0
+        }
 
         PanelSeparator { foreground: root.foreground; visible: root.block !== null }
 
@@ -1686,6 +1716,7 @@ Panel {
         }
 
         Item {
+          visible: root.selPipe !== "mixer"
           width: parent.width
           height: hint.implicitHeight
           Txt {
@@ -1717,11 +1748,12 @@ Panel {
           }
         }
 
-        PanelSeparator { foreground: root.foreground }
+        PanelSeparator { foreground: root.foreground; visible: root.selPipe !== "mixer" }
 
         // Footer: looper buttons stacked on the left (Input tab), the response
         // graph in the middle, then the mic meter + gain or the master volume.
         Item {
+          visible: root.selPipe !== "mixer"
           width: parent.width
           height: Math.max(volKnob.height, loopCol.visible ? loopCol.implicitHeight : 0)
           Column {
