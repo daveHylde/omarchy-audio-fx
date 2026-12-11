@@ -1728,6 +1728,12 @@ Panel {
       onTabRequested: function(direction) { root.cycleTab(direction) }
       // Mixer: + and - nudge the selected knob by 5%, m mutes it.
       onTextKey: function(t) {
+        // d opens the device picker of the Input or Output tab.
+        if ((t === "d" || t === "D") && root.selPipe !== "mixer" && !root.switchingDevice) {
+          root.adding = false; root.choosingPreset = ""
+          root.choosingDevice = root.choosingDevice === root.selPipe ? "" : root.selPipe
+          return
+        }
         if (root.selPipe !== "mixer") return
         if (t === "+" || t === "=") root.mixNudge(root.mixSel, 0.05)
         else if (t === "-" || t === "_") root.mixNudge(root.mixSel, -0.05)

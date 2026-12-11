@@ -66,7 +66,7 @@ loop it through the chain while you tweak by ear.
   mutes.
 - **Keyboard:** ←/→ walks the blocks (Mixer: the knobs), Enter bypasses
   (Mixer: mutes), ↑/↓ and Tab switch tabs, Esc closes. On the Mixer tab + and
-  − nudge the selected knob by 5% and m mutes it. Super+Ctrl+A opens the
+  − nudge the selected knob by 5% and m mutes it. d opens the device picker. Super+Ctrl+A opens the
   popup if you bind it (see Install).
 - Middle-click the bar icon to open EasyEffects.
 
