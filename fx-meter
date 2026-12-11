@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+# fx-meter: the bar icon's mini spectrum of both chains, overlaid.
+# Prints one line per change:  "<out bands>|<in bands>", each BANDS digits 0..9
+# separated by spaces, e.g. "3 5 7 4 2|0 2 4 2 0". Nothing is printed while
+# both stay the same, so a quiet desktop costs no repaints.
+#
+# Cheap on purpose (pure Python, ~1-2% of a core while audio plays, 0 when idle):
+# 12 kHz mono, 256-point FFT, 5 bands, 15 frames a second, silent frames skip the FFT.
+# A side is only captured while something uses it, read from `pactl subscribe`:
+#   output: an uncorked playback stream exists (EasyEffects' own excluded);
+#           captures the monitor of EasyEffects' output device (after the chain).
+#   input:  another app is recording (EasyEffects and this meter excluded);
+#           captures easyeffects_source (the mic after the chain).
+# So the mic is never opened just for the icon, and idle sinks are not woken.
+import cmath, json, math, os, re, select, signal, subprocess, sys, time
+
+RATE, N, BANDS, LO, HI, FPS = 12000, 256, 5, 60.0, 5000.0, 15
+FLOOR, CEIL = -66.0, -12.0           # dBFS mapped to 0 and full height
+DECAY = 1                            # levels a frame a band may fall
+CLIENT = "Signal Chain meter"
+HOP = RATE // FPS                    # samples a frame
+
+def pactl_json(what):
+    try:
+        out = subprocess.run(["pactl", "-f", "json", "list", what], capture_output=True,
+                             text=True, timeout=3).stdout
+        return json.loads(out or "[]")
+    except Exception:
+        return []
+
+
+def is_ours_or_ee(props):
+    name = (props.get("application.name") or "") + " " + (props.get("application.id") or "") \
+        + " " + (props.get("application.process.binary") or "")
+    return CLIENT in name or "easyeffects" in name.lower()
+
+
+def busy(what):
+    for s in pactl_json(what):
+        if s.get("corked"):
+            continue
+        if is_ours_or_ee(s.get("properties") or {}):
+            continue
+        return True
+    return False
+
+
+def source_names():
+    return {s.get("name") for s in pactl_json("sources")}
+
+
+def output_target(names):
+    conf = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                        "easyeffects/db/easyeffectsrc")
+    try:
+        m = re.search(r"^\[StreamOutputs\][^\[]*?^outputDevice=(.+)$", open(conf).read(), re.M)
+        if m and m.group(1).strip() + ".monitor" in names:
+            return m.group(1).strip() + ".monitor"
+    except OSError:
+        pass
+    return "@DEFAULT_MONITOR@"
+
+
+def input_target(names):
+    return "easyeffects_source" if "easyeffects_source" in names else "@DEFAULT_SOURCE@"
+
+
+class Side:
+    def __init__(self):
+        self.cap = None
+        self.buf = b""
+        self.levels = [0] * BANDS
+
+    def start(self, target):
+        self.stop()
+        self.cap = subprocess.Popen(["parec", "-d", target, "--raw", "--format=s16le",
+                                     "--rate=%d" % RATE, "--channels=1", "--latency-msec=60",
+                                     "--client-name=" + CLIENT, "--stream-name=bar icon"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        os.set_blocking(self.cap.stdout.fileno(), False)
+
+    def stop(self):
+        if self.cap:
+            self.cap.kill()
+            self.cap.wait()
+        self.cap = None
+        self.buf = b""
+        self.levels = [0] * BANDS
+
+    def fileno(self):
+        return self.cap.stdout.fileno()
+
+
+# Precomputed FFT tables.
+BITS = N.bit_length() - 1
+REV = [int(format(i, "0%db" % BITS)[::-1], 2) for i in range(N)]
+WIN = [0.5 - 0.5 * math.cos(2 * math.pi * i / (N - 1)) for i in range(N)]
+NORM = 2.0 / (sum(WIN) * 32768.0)
+TW = [cmath.exp(-2j * math.pi * k / N) for k in range(N // 2)]
+EDGES = [LO * (HI / LO) ** (b / BANDS) for b in range(BANDS + 1)]
+RANGES = []
+for _b in range(BANDS):
+    _a = max(1, int(EDGES[_b] * N / RATE + 0.5))
+    RANGES.append((_a, max(_a + 1, int(EDGES[_b + 1] * N / RATE + 0.5))))
+
+
+def magnitudes(samples):
+    a = [complex(samples[REV[i]] * WIN[REV[i]]) for i in range(N)]
+    size = 2
+    while size <= N:
+        half, step = size // 2, N // size
+        for start in range(0, N, size):
+            for k in range(half):
+                t = TW[k * step] * a[start + k + half]
+                u = a[start + k]
+                a[start + k] = u + t
+                a[start + k + half] = u - t
+        size *= 2
+    return [abs(a[i]) for i in range(N // 2)]
+
+
+def frame(side, samples):
+    peak = max(abs(min(samples)), abs(max(samples)))
+    if peak < 32768 * 10 ** (FLOOR / 20):
+        new = [0] * BANDS        # silence: skip the FFT
+    else:
+        mags = magnitudes(samples[-N:])
+        new = []
+        for lo, hi in RANGES:
+            m = max(mags[lo:hi]) * NORM
+            db = 20 * math.log10(m) if m > 1e-9 else -120.0
+            new.append(max(0, min(9, int(round((db - FLOOR) / (CEIL - FLOOR) * 9)))))
+    side.levels = [max(n, o - DECAY) for n, o in zip(new, side.levels)]
+
+
+def main():
+    out, inp = Side(), Side()
+    sub = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True, bufsize=1)
+
+    def bye(*_):
+        out.stop(); inp.stop(); sub.kill(); sys.exit(0)
+    signal.signal(signal.SIGTERM, bye)
+    signal.signal(signal.SIGHUP, bye)
+
+    dirty, recheck_at, last = True, 0.0, None
+    while True:
+        now = time.monotonic()
+        if dirty and now >= recheck_at:
+            dirty = False
+            names = source_names()
+            want_out, want_in = busy("sink-inputs"), busy("source-outputs")
+            if want_out and not out.cap:
+                out.start(output_target(names))
+            elif not want_out and out.cap:
+                out.stop()
+            if want_in and not inp.cap:
+                inp.start(input_target(names))
+            elif not want_in and inp.cap:
+                inp.stop()
+
+        fds = [sub.stdout] + [s.cap.stdout for s in (out, inp) if s.cap]
+        wait = max(0.05, recheck_at - time.monotonic()) if dirty else 60.0
+        r, _, _ = select.select(fds, [], [], wait)
+        if not r:
+            # Idle a minute: recheck in case an event was missed.
+            dirty = True
+            continue
+        for f in r:
+            if f is sub.stdout:
+                line = sub.stdout.readline()
+                if not line:
+                    bye()
+                if "sink-input" in line or "source-output" in line or "'server'" in line \
+                        or "on source " in line:
+                    if not dirty:
+                        recheck_at = time.monotonic() + 0.3   # debounce bursts
+                    dirty = True
+                continue
+            side = out if out.cap and f is out.cap.stdout else inp
+            try:
+                chunk = os.read(side.fileno(), 65536)
+            except BlockingIOError:
+                continue
+            if not chunk:
+                side.stop()
+                dirty, recheck_at = True, time.monotonic() + 2.0
+                continue
+            side.buf += chunk
+            while len(side.buf) >= HOP * 2:
+                take, side.buf = side.buf[:HOP * 2], side.buf[HOP * 2:]
+                samples = list(memoryview(take).cast("h"))
+                frame(side, samples)
+
+        line = " ".join(map(str, out.levels)) + "|" + " ".join(map(str, inp.levels))
+        if line != last:
+            last = line
+            try:
+                sys.stdout.write(line + "\n")
+                sys.stdout.flush()
+            except BrokenPipeError:
+                bye()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

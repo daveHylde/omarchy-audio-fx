@@ -798,17 +798,134 @@ Panel {
     else { flushPending(); sock.running = false; if (loopState !== "idle") loop("stop") }
   }
 
+  // ---- Bar icon: a live mini spectrum of both chains, overlaid ----------------
+  // fx-meter prints "<out bands>|<in bands>" (digits 0..9) only when they change,
+  // and only captures a side while something plays or records, so a quiet
+  // desktop costs nothing. Output draws as wide bars, input as thin accent bars.
+  // This icon is also the volume control (scroll, right-click mute), so it
+  // replaces Omarchy's own volume icon in the bar.
+  readonly property int meterBands: 5
+  readonly property var meterZero: [0, 0, 0, 0, 0]
+  property var meterOut: meterZero
+  property var meterIn: meterZero
+  readonly property string fxMeter: decodeURIComponent(Qt.resolvedUrl("fx-meter").toString().replace(/^file:\/\//, ""))
+
+  function parseMeter(s) {
+    var v = s.trim().split(" ")
+    var r = []
+    for (var i = 0; i < meterBands; i++) r.push(Math.max(0, Math.min(9, Number(v[i]) || 0)) / 9)
+    return r
+  }
+
+  Process {
+    id: meterProc
+    running: true
+    command: [root.fxMeter]
+    stdout: SplitParser {
+      onRead: function(line) {
+        var parts = line.split("|")
+        if (parts.length !== 2) return
+        root.meterOut = root.parseMeter(parts[0])
+        root.meterIn = root.parseMeter(parts[1])
+      }
+    }
+    onExited: { root.meterOut = root.meterZero; root.meterIn = root.meterZero; meterRetry.restart() }
+  }
+  Timer { id: meterRetry; interval: 5000; onTriggered: if (!meterProc.running) meterProc.running = true }
+
+  // The default source (EasyEffects' virtual mic) can be muted apart from the hardware mic.
+  readonly property var defaultSource: Pipewire.defaultAudioSource
+  PwObjectTracker { objects: root.defaultSource ? [root.defaultSource] : [] }
+  readonly property bool inputMuted: micMuted || !!(defaultSource && defaultSource.audio && defaultSource.audio.muted)
+  readonly property bool hasOutput: !!(volumeSink && volumeSink.audio)
+  readonly property bool hasInput: !!(micSource && micSource.audio) || !!(defaultSource && defaultSource.audio)
+
+  // Right click, as the stock volume icon: mute everything, or unmute everything.
+  function toggleAllMuted() {
+    var mute = (hasOutput && !volumeMuted) || (hasInput && !inputMuted)
+    if (hasOutput) volumeSink.audio.muted = mute
+    if (micSource && micSource.audio) micSource.audio.muted = mute
+    if (defaultSource && defaultSource.audio) defaultSource.audio.muted = mute
+  }
+
+  // Volume glyphs as the stock volume icon uses them (OSD and muted state).
+  function volumeGlyph(v) {
+    if (volumeMuted || v <= 0) return ""
+    return v >= 0.67 ? "" : v >= 0.34 ? "" : ""
+  }
+
+  property real wheelAccumulator: 0
+
   BarIconButton {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: ""
+    // Muted output: the muted-speaker glyph instead of the spectrum.
+    hasVisualContent: true
+    text: root.volumeMuted ? "" : ""
     readonly property var off: [root.chainBypassed("input") ? "input" : "", root.chainBypassed("output") ? "output" : ""].filter(function(x) { return x })
-    tooltipText: root.globalBypass ? "Signal Chain (all bypassed)" : off.length ? "Signal Chain (" + off.join(" + ") + " bypassed)" : "Signal Chain"
+    tooltipText: "Signal Chain · " + (root.volumeMuted ? "Muted" : "Volume " + Math.round(root.volume * 100) + "%")
+      + (root.inputMuted ? " · Mic muted" : "")
+      + (root.globalBypass ? " · all bypassed" : off.length ? " · " + off.join(" + ") + " bypassed" : "")
     opacity: root.globalBypass || off.length === 2 ? 0.5 : 1
     onPressed: function(mouseButton) {
-      if (mouseButton === Qt.RightButton) root.bar.run("easyeffects")
+      if (mouseButton === Qt.RightButton) root.toggleAllMuted()
+      else if (mouseButton === Qt.MiddleButton) root.bar.run("easyeffects")
       else root.toggle()
+    }
+    onWheelMoved: function(delta) {
+      if (!root.hasOutput) return
+      var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
+      root.wheelAccumulator = wheel.remainder
+      if (wheel.steps === 0) return
+      var v = Math.max(0, Math.min(1, root.volume + wheel.steps * 0.05))
+      root.setVolume(v)
+      Quickshell.execDetached(["omarchy-osd", "-i", root.volumeGlyph(v), "-p", String(Math.round(v * 100))])
+    }
+  }
+
+  // Drawn over the button rather than as its iconComponent: the icon slot scales
+  // content to a square, and bars want whole pixels to stay crisp.
+  // Wide translucent bars: output (speakers after the chain). Thin accent bars on
+  // top: input (mic after the chain); a muted mic leaves them as urgent stubs.
+  Item {
+    id: spectrumIcon
+    visible: !root.volumeMuted
+    readonly property int barW: 3
+    readonly property int gap: 1
+    readonly property int stub: 2
+    width: root.meterBands * (barW + gap) - gap
+    height: Math.round(Style.bar.iconSize * 1.1)
+    x: Math.round((button.width - width) / 2)
+    y: Math.round((button.height - height) / 2)
+    scale: button.pressScale
+    opacity: button.opacity
+
+    Repeater {
+      model: root.meterBands
+      Item {
+        required property int index
+        x: index * (spectrumIcon.barW + spectrumIcon.gap)
+        width: spectrumIcon.barW
+        height: spectrumIcon.height
+
+        Rectangle {
+          anchors.bottom: parent.bottom
+          width: parent.width
+          height: Math.round(spectrumIcon.stub + (parent.height - spectrumIcon.stub) * (root.meterOut[parent.index] || 0))
+          color: button.foreground
+          opacity: 0.55
+        }
+        Rectangle {
+          readonly property real level: root.inputMuted ? 0 : (root.meterIn[parent.index] || 0)
+          visible: level > 0 || root.inputMuted
+          anchors.bottom: parent.bottom
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: 1
+          height: Math.round(spectrumIcon.stub + (parent.height - spectrumIcon.stub) * level)
+          color: root.inputMuted ? (root.bar ? root.bar.urgent : Commons.Color.urgent) : root.accent
+        }
+      }
     }
   }
 

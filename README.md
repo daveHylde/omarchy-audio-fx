@@ -11,6 +11,12 @@ loop it through the chain while you tweak by ear.
 
 ## Features
 
+- **Bar icon is a live mini spectrum and the volume control:** five wide,
+  translucent bars show the output chain (speakers), thin accent lines on top
+  show the input chain (mic). Scroll changes the volume (with the OSD),
+  right-click mutes or unmutes everything, middle-click opens EasyEffects. A
+  muted output shows the muted-speaker glyph; a muted mic shows red stubs.
+  It replaces Omarchy's volume icon, so take `omarchy.audio` off the bar.
 - **Two signal chains, one tab each:** Input is MIC → … → OUT (EasyEffects
   input), Output is APPS → … → SPKR (EasyEffects output), read from the loaded
   presets.
@@ -51,7 +57,7 @@ loop it through the chain while you tweak by ear.
   real device behind EasyEffects).
 - Drag or scroll either knob; double-click mutes and unmutes.
 - **Keyboard:** ←/→ walks the blocks, Enter bypasses, Esc closes.
-- Right-click the bar icon to open EasyEffects.
+- Middle-click the bar icon to open EasyEffects.
 
 Knobs are wired for these EasyEffects blocks:
 
@@ -218,6 +224,13 @@ uses about 5% of one core. The Input tab reads "Easy Effects Source", and the
 Output tab reads the monitor of EasyEffects' output device. The EQ curve is
 computed in the popover from the knob values; it is a close match to what
 EasyEffects does, not a measurement.
+
+The bar icon is fed by `fx-meter` (also pure Python): 5 bands per chain from
+a 256-point FFT at 12 kHz, printed only when a level changes. It follows
+`pactl subscribe` and captures a side only while it is in use: the output
+while an app plays (not paused), the input only while another app already
+records, so the icon never opens the mic by itself. Silent frames skip the
+FFT. About 1-2% of one core while music plays, nothing when idle.
 
 Device switching is `fx-device`:
 

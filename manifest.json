@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "davehylde.audio-fx",
   "name": "Signal Chain",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "David Hyldgaard",
   "license": "MIT",
   "description": "EasyEffects input and output signal chains in the bar: see every block, turn its knobs, reorder, add or remove blocks, bypass a block or a chain, switch devices and presets, and loop a recorded take while you tweak.",
@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "Signal Chain",
-    "description": "EasyEffects mic + speaker signal chains with live knobs, global bypass and a looper.",
+    "description": "EasyEffects mic + speaker signal chains with live knobs, global bypass and a looper; the icon is a live mini spectrum and volume control.",
     "category": "Audio",
     "allowMultiple": false,
     "defaultSection": "right"
