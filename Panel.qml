@@ -972,10 +972,19 @@ Panel {
     return r
   }
 
+  // The icon only meters the mic when the user opts in ("micMeter": true on this
+  // widget's entry in shell.json), and even then only while another app is
+  // already recording from the processed mic.
+  readonly property bool micMeter: !!(settings && settings.micMeter === true)
+  onMicMeterChanged: {
+    meterProc.running = false
+    Qt.callLater(function() { if (!meterProc.running) meterProc.running = true })
+  }
+
   Process {
     id: meterProc
     running: true
-    command: [root.fxMeter]
+    command: root.micMeter ? [root.fxMeter, "--input"] : [root.fxMeter]
     stdout: SplitParser {
       onRead: function(line) {
         var parts = line.split("|")

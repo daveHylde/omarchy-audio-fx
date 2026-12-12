@@ -12,8 +12,8 @@ loop it through the chain while you tweak by ear.
 ## Features
 
 - **Bar icon is a live mini spectrum and the volume control:** five wide,
-  translucent bars show the output chain (speakers), thin accent lines on top
-  show the input chain (mic). Scroll changes the volume (with the OSD),
+  translucent bars show the output chain (speakers), and, if you opt in, thin
+  accent lines on top show the input chain (mic; see below). Scroll changes the volume (with the OSD),
   right-click mutes or unmutes everything, middle-click opens EasyEffects. A
   muted output shows the muted-speaker glyph; a muted mic shows red stubs.
   When both sides are silent it settles into a fixed equalizer glyph.
@@ -120,6 +120,16 @@ point Omarchy's audio key at it in `~/.config/hypr/bindings.lua`:
 hl.unbind("SUPER + CTRL + A")
 o.bind("SUPER + CTRL + A", "Audio", { panel = "davehylde.audio-fx" })
 ```
+
+The mic side of the bar icon is off by default. To show it, add
+`"micMeter": true` to the widget's entry in `~/.config/omarchy/shell.json`:
+
+```json
+{ "id": "davehylde.audio-fx", "micMeter": true }
+```
+
+Even then the icon only listens to the processed mic while another app is
+already recording from it, so it never opens your microphone on its own.
 
 To get the presets, copy them into EasyEffects' preset folders:
 
@@ -247,8 +257,11 @@ EasyEffects does, not a measurement.
 The bar icon is fed by `fx-meter` (also pure Python): 5 bands per chain from
 a 256-point FFT at 12 kHz, printed only when a level changes. It follows
 `pactl subscribe` and captures a side only while it is in use: the output
-while an app plays (not paused), the input only while another app already
-records, so the icon never opens the mic by itself. Silent frames skip the
+while an app plays (not paused). The input side runs only with `--input`
+(the `micMeter` setting) and only while another app (not EasyEffects, this
+plugin or the shell) is recording from `easyeffects_source` itself; it then
+captures that same source and nothing else, so the icon never opens the mic
+by itself. Silent frames skip the
 FFT. About 1-2% of one core while music plays, nothing when idle.
 
 Device switching is `fx-device`:

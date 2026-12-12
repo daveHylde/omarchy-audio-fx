@@ -9,9 +9,13 @@
 # A side is only captured while something uses it, read from `pactl subscribe`:
 #   output: an uncorked playback stream exists (EasyEffects' own excluded);
 #           captures the monitor of EasyEffects' output device (after the chain).
-#   input:  another app is recording (EasyEffects and this meter excluded);
-#           captures easyeffects_source (the mic after the chain).
+#   input:  only with --input (the widget's "micMeter" setting, off by default),
+#           and only while another app is recording from easyeffects_source
+#           itself (EasyEffects, this plugin and the shell excluded); captures
+#           that same source (the mic after the chain), never any other.
 # So the mic is never opened just for the icon, and idle sinks are not woken.
+#
+#   fx-meter [--input]
 import cmath, json, math, os, re, select, signal, subprocess, sys, time
 
 RATE, N, BANDS, LO, HI, FPS = 12000, 256, 5, 60.0, 5000.0, 15
@@ -29,15 +33,23 @@ def pactl_json(what):
         return []
 
 
+MIC = "easyeffects_source"
+
+
 def is_ours_or_ee(props):
-    name = (props.get("application.name") or "") + " " + (props.get("application.id") or "") \
-        + " " + (props.get("application.process.binary") or "")
-    return CLIENT in name or "easyeffects" in name.lower()
+    # EasyEffects itself, any Signal Chain helper (meter, spectrum), and the shell
+    # (its own peak monitors): none of them is a user recording.
+    name = " ".join(props.get(k) or "" for k in
+                    ("application.name", "application.id", "application.process.binary")).lower()
+    return "signal chain" in name or "easyeffects" in name or "quickshell" in name
 
 
-def busy(what):
+def busy(what, source=None):
+    """An uncorked stream from a real app; with source, only streams on that source index."""
     for s in pactl_json(what):
         if s.get("corked"):
+            continue
+        if source is not None and s.get("source") != source:
             continue
         if is_ours_or_ee(s.get("properties") or {}):
             continue
@@ -45,8 +57,8 @@ def busy(what):
     return False
 
 
-def source_names():
-    return {s.get("name") for s in pactl_json("sources")}
+def sources():
+    return {s.get("name"): s.get("index") for s in pactl_json("sources")}
 
 
 def output_target(names):
@@ -59,10 +71,6 @@ def output_target(names):
     except OSError:
         pass
     return "@DEFAULT_MONITOR@"
-
-
-def input_target(names):
-    return "easyeffects_source" if "easyeffects_source" in names else "@DEFAULT_SOURCE@"
 
 
 class Side:
@@ -134,6 +142,7 @@ def frame(side, samples):
 
 
 def main():
+    meter_input = "--input" in sys.argv[1:]
     out, inp = Side(), Side()
     sub = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, text=True, bufsize=1)
@@ -148,14 +157,17 @@ def main():
         now = time.monotonic()
         if dirty and now >= recheck_at:
             dirty = False
-            names = source_names()
-            want_out, want_in = busy("sink-inputs"), busy("source-outputs")
+            names = sources()
+            want_out = busy("sink-inputs")
+            # The mic side: opted in, the processed mic exists, and a real app is
+            # already recording from exactly that source.
+            want_in = meter_input and MIC in names and busy("source-outputs", names[MIC])
             if want_out and not out.cap:
                 out.start(output_target(names))
             elif not want_out and out.cap:
                 out.stop()
             if want_in and not inp.cap:
-                inp.start(input_target(names))
+                inp.start(MIC)
             elif not want_in and inp.cap:
                 inp.stop()
 
